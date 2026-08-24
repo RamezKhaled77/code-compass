@@ -1,0 +1,15 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    ports:
+      - "8000:8000"
+    environment:
+      CPJUDGE_IMAGE: cpjudge-runner
+      CPJUDGE_ALLOW_ORIGINS: "*"
+    volumes:
+      # The API shells out to the host Docker daemon to create per-submission
+      # sandboxes. /tmp must be shared so bind mounts resolve identically.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp:/tmp
