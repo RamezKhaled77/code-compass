@@ -1,24 +1,296 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { Bug, Loader2, Play, Terminal } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 
-// No head() here: the home route inherits title/description/og/twitter from
-// __root.tsx, and ships no og:image so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
+import { BackendDialog } from "@/components/cp/BackendDialog";
+import { CodeEditor } from "@/components/cp/CodeEditor";
+import { TracePlayer } from "@/components/cp/TracePlayer";
+import { VerdictPanel } from "@/components/cp/VerdictPanel";
+import { Button } from "@/components/ui/button";
+import { api, getBackendUrl } from "@/lib/cp-api";
+import { BUILTIN_PROBLEMS } from "@/lib/problems-data";
+import { cn } from "@/lib/utils";
+import type { Problem, SubmissionResponse, TraceResponse } from "@/lib/cp-types";
+
 export const Route = createFileRoute("/")({
-  component: Index,
+  head: () => ({
+    meta: [
+      { title: "CP Judge & Visual Tracer — Run and Debug C++ Step by Step" },
+      {
+        name: "description",
+        content:
+          "Judge C++ solutions against test cases and replay real GDB execution traces: variables, call stack and array state, step by step.",
+      },
+      { property: "og:title", content: "CP Judge & Visual Tracer" },
+      {
+        property: "og:description",
+        content:
+          "Compile real C++ with g++, judge it against test cases, and visualize execution with a GDB-powered trace player.",
+      },
+    ],
+  }),
+  component: JudgePage,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
+function JudgePage() {
+  const [problems, setProblems] = useState<Problem[]>(BUILTIN_PROBLEMS);
+  const [problemId, setProblemId] = useState(BUILTIN_PROBLEMS[0].id);
+  const [code, setCode] = useState(BUILTIN_PROBLEMS[0].starter);
+  const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0].tests?.[0]?.input ?? "");
+  const [submission, setSubmission] = useState<SubmissionResponse | null>(null);
+  const [trace, setTrace] = useState<TraceResponse | null>(null);
+  const [tracedSource, setTracedSource] = useState("");
+  const [running, setRunning] = useState(false);
+  const [tracing, setTracing] = useState(false);
+  const [connected, setConnected] = useState(false);
+
+  const problem = useMemo(
+    () => problems.find((p) => p.id === problemId) ?? problems[0],
+    [problems, problemId],
+  );
+
+  const refreshBackend = () => {
+    const url = getBackendUrl();
+    if (!url) {
+      setConnected(false);
+      setProblems(BUILTIN_PROBLEMS);
+      return;
+    }
+    api
+      .health()
+      .then(() => {
+        setConnected(true);
+        return api.problems();
+      })
+      .then((list) => list?.length && setProblems(list))
+      .catch(() => setConnected(false));
+  };
+
+  useEffect(refreshBackend, []);
+
+  const selectProblem = (p: Problem) => {
+    setProblemId(p.id);
+    setCode(p.starter);
+    setSubmission(null);
+    setTrace(null);
+    if (p.tests?.[0]) setTraceInput(p.tests[0].input);
+    else {
+      api
+        .problem(p.id)
+        .then((full) => full.tests?.[0] && setTraceInput(full.tests[0].input))
+        .catch(() => undefined);
+    }
+  };
+
+  const run = async () => {
+    setRunning(true);
+    setSubmission(null);
+    try {
+      setSubmission(await api.submit(code, problemId));
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const visualize = async () => {
+    setTracing(true);
+    try {
+      const result = await api.trace(code, traceInput);
+      if (result.verdict === "CE") {
+        setSubmission({
+          verdict: "CE",
+          compiler_output: result.compiler_output ?? "",
+          results: [],
+        });
+        setTrace(null);
+        toast.error("Compile error — see the verdict panel");
+      } else {
+        setTracedSource(code);
+        setTrace(result);
+        if (result.error) toast.warning(result.error);
+      }
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setTracing(false);
+    }
+  };
+
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
+    <main className="min-h-screen bg-background">
+      {/* Top band */}
+      <header className="border-b-[1.5px] border-ink bg-band">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="grid size-8 place-items-center border-[1.5px] border-ink bg-primary font-display text-sm font-bold text-primary-foreground">
+              C
+            </span>
+            <div className="leading-4">
+              <div className="font-display text-sm font-bold">CP Judge</div>
+              <div className="text-[10px] text-muted-foreground">
+                &amp; Visual Tracer · C++
+              </div>
+            </div>
+          </div>
+          <nav className="ml-auto flex items-center gap-2 text-xs">
+            <span className="chip bg-paper font-mono">g++ -g -O0</span>
+            <span className="chip hidden bg-paper font-mono sm:inline-flex">gdb mi</span>
+            <BackendDialog connected={connected} onChange={refreshBackend} />
+          </nav>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-7xl space-y-4 px-4 py-6">
+        <section className="text-center">
+          <h1 className="font-display text-3xl font-bold sm:text-4xl">
+            Judge it. Then watch it run.
+          </h1>
+          <p className="mx-auto mt-2 max-w-2xl text-sm text-muted-foreground">
+            Paste C++, get a verdict against real test cases, then replay execution
+            line by line — variables, recursion frames and array state included.
+          </p>
+        </section>
+
+        {!connected && (
+          <div className="panel-raised flex flex-wrap items-center gap-2 bg-warn/50 p-3 text-xs">
+            <Terminal className="size-4" />
+            <span>
+              No execution backend connected. Compilation and GDB tracing need Docker,
+              so run the FastAPI backend in <code className="font-mono">backend/</code>{" "}
+              and connect it under <strong>Backend</strong>. You can browse problems
+              and write code meanwhile.
+            </span>
+          </div>
+        )}
+
+        <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
+          {/* Problem list + statement */}
+          <aside className="space-y-3">
+            <div className="panel-raised overflow-hidden">
+              <div className="border-b bg-band px-3 py-2 font-display text-xs font-bold">
+                Problems
+              </div>
+              <ul>
+                {problems.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      onClick={() => selectProblem(p)}
+                      className={cn(
+                        "flex w-full items-center gap-2 border-b px-3 py-2 text-left text-xs last:border-b-0",
+                        p.id === problemId ? "bg-primary/12 font-semibold" : "bg-paper",
+                      )}
+                    >
+                      <span className="truncate">{p.title}</span>
+                      <span className="chip ml-auto bg-band text-[9px]">
+                        {p.difficulty}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {problem && (
+              <div className="panel-raised space-y-2 p-3">
+                <h2 className="font-display text-sm font-bold">{problem.title}</h2>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {problem.statement}
+                </p>
+                <div className="flex gap-1.5 font-mono">
+                  <span className="chip bg-band">{problem.time_limit_ms} ms</span>
+                  <span className="chip bg-band">{problem.memory_mb} MB</span>
+                </div>
+              </div>
+            )}
+
+            <div className="panel-raised space-y-2 p-3">
+              <label
+                htmlFor="trace-input"
+                className="font-display text-xs font-bold"
+              >
+                Visualization input
+              </label>
+              <p className="text-[11px] text-muted-foreground">
+                Keep it small — tracing steps line by line and caps at 2000 steps.
+              </p>
+              <textarea
+                id="trace-input"
+                value={traceInput}
+                onChange={(e) => setTraceInput(e.target.value)}
+                rows={3}
+                spellCheck={false}
+                className="panel w-full resize-y p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+          </aside>
+
+          {/* Editor + actions */}
+          <section className="space-y-4">
+            <div className="panel-raised overflow-hidden">
+              <div className="flex items-center gap-2 border-b bg-band px-3 py-2">
+                <span className="font-mono text-xs">main.cpp</span>
+                <div className="ml-auto flex gap-2">
+                  <Button size="sm" onClick={run} disabled={running} className="gap-1.5">
+                    {running ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Play className="size-4" />
+                    )}
+                    Run
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={visualize}
+                    disabled={tracing}
+                    className="gap-1.5"
+                  >
+                    {tracing ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Bug className="size-4" />
+                    )}
+                    Visualize
+                  </Button>
+                </div>
+              </div>
+              <div className="h-[26rem]">
+                <CodeEditor value={code} onChange={setCode} />
+              </div>
+            </div>
+
+            {trace && (
+              <TracePlayer
+                trace={trace}
+                source={tracedSource}
+                onClose={() => setTrace(null)}
+              />
+            )}
+
+            <div className="panel-raised space-y-3 p-3">
+              <h2 className="font-display text-sm font-bold">Verdict</h2>
+              {running && (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" /> Compiling and running test
+                  cases in a sandbox…
+                </div>
+              )}
+              {!running && submission && <VerdictPanel data={submission} />}
+              {!running && !submission && (
+                <p className="text-xs text-muted-foreground">
+                  Hit <strong>Run</strong> to compile with g++ and judge against every
+                  test case, or <strong>Visualize</strong> to step through execution
+                  under GDB.
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
   );
 }
