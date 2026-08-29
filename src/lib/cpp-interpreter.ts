@@ -673,7 +673,7 @@ class Interp {
     try {
       // Global declarations evaluate into the global scope before main runs.
       if (this.parser.globalDecls.length) {
-        this.frames.push({ name: "::globals", scopes: [this.globals], currentLine: 0, ret: "void" });
+        this.frames.push({ id: 0, name: "::globals", scopes: [this.globals], currentLine: 0, ret: "void" });
         const wasTracing = this.trace;
         this.trace = false;
         try {
