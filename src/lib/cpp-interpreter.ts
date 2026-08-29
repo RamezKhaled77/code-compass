@@ -1321,7 +1321,7 @@ export function judgeCode(code: string, tests: { input: string; expected: string
   const results: TestResult[] = [];
   let verdict: Verdict = "AC";
   for (let idx = 0; idx < tests.length; idx++) {
-    const test = tests[idx];
+    const test = tests[idx]!;
     const interp = new Interp(parser, test.input, { trace: false, maxSteps: 0, opBudget: 5_000_000 });
     const r = interp.run();
     let status: Verdict;
@@ -1358,8 +1358,8 @@ export function traceCode(code: string, input: string, maxSteps = 2000): TraceRe
     steps: r.steps,
     truncated: r.truncated,
     stdout: r.stdout,
-    error: r.error,
     source: code,
+    ...(r.error ? { error: r.error } : {}),
   };
 }
 
