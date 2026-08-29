@@ -8,7 +8,7 @@ import { CodeEditor } from "@/components/cp/CodeEditor";
 import { TracePlayer } from "@/components/cp/TracePlayer";
 import { VerdictPanel } from "@/components/cp/VerdictPanel";
 import { Button } from "@/components/ui/button";
-import { api, getBackendUrl } from "@/lib/cp-api";
+import { api, engine, getBackendUrl } from "@/lib/cp-api";
 import { BUILTIN_PROBLEMS } from "@/lib/problems-data";
 import { cn } from "@/lib/utils";
 import type { Problem, SubmissionResponse, TraceResponse } from "@/lib/cp-types";
