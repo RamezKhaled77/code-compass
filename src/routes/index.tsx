@@ -84,10 +84,12 @@ function JudgePage() {
   };
 
   const run = async () => {
+    if (!problem) return;
     setRunning(true);
     setSubmission(null);
     try {
-      setSubmission(await api.submit(code, problemId));
+      const { result } = await engine.submit(code, problem, connected);
+      setSubmission(result);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -98,7 +100,7 @@ function JudgePage() {
   const visualize = async () => {
     setTracing(true);
     try {
-      const result = await api.trace(code, traceInput);
+      const { result } = await engine.trace(code, traceInput, connected);
       if (result.verdict === "CE") {
         setSubmission({
           verdict: "CE",
@@ -118,6 +120,7 @@ function JudgePage() {
       setTracing(false);
     }
   };
+
 
   return (
     <main className="min-h-screen bg-background">
