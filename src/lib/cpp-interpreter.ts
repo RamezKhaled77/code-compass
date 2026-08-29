@@ -646,7 +646,7 @@ class InputStream {
 }
 
 interface VarSlot { type: string; value: any; }
-interface Frame { name: string; scopes: Map<string, VarSlot>[]; currentLine: number; ret: string; }
+interface Frame { id: number; name: string; scopes: Map<string, VarSlot>[]; currentLine: number; ret: string; }
 
 class Interp {
   parser: Parser;
@@ -659,6 +659,7 @@ class Interp {
   frames: Frame[] = [];
   globals: Map<string, VarSlot> = new Map();
   lastKey = "";
+  frameSeq = 0;
 
   constructor(parser: Parser, input: string, opts: { trace: boolean; maxSteps: number; opBudget: number }) {
     this.parser = parser;
