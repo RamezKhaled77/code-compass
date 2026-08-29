@@ -172,9 +172,9 @@ class Parser {
 
   constructor(toks: Tok[]) { this.toks = toks; }
 
-  peek(o = 0): Tok { return this.toks[this.i + o]; }
-  cur(): Tok { return this.toks[this.i]; }
-  next(): Tok { return this.toks[this.i++]; }
+  peek(o = 0): Tok { return this.toks[this.i + o] ?? this.toks[this.toks.length - 1]!; }
+  cur(): Tok { return this.toks[this.i] ?? this.toks[this.toks.length - 1]!; }
+  next(): Tok { return this.toks[this.i++] ?? this.toks[this.toks.length - 1]!; }
   at(t: string, v?: string): boolean {
     const k = this.cur();
     return k.t === t && (v === undefined || k.v === v);
@@ -196,7 +196,7 @@ class Parser {
     }
   }
 
-  parseProgram(): { funcs: typeof this.funcs; globals: Node[] } {
+  parseProgram(): { funcs: Parser["funcs"]; globals: Node[] } {
     const globals: Node[] = this.globalDecls;
     while (!this.at("eof")) {
       if (this.at("kw", "using") || this.at("kw", "typedef")) {
@@ -478,9 +478,9 @@ class Parser {
       const k = this.cur();
       if (k.t !== "op" || !(k.v in this.BINOP)) break;
       const bp = this.BINOP[k.v];
-      if (bp < minbp) break;
+      if (bp === undefined || bp < minbp) break;
       this.i++;
-      const right = this.parseBinary(bp + 1);
+      const right = this.parseBinary(bp! + 1);
       left = { k: "bin", op: k.v, left, right, line: k.line };
     }
     return left;
@@ -592,16 +592,16 @@ function elemType(t: string): string {
   // vector<int> -> int ; unordered_map<int,int> -> int (value)
   const m = t.match(/<(.*)>$/);
   if (!m) return "int";
-  const parts = m[1].split(",");
-  if (t.startsWith("vector") || t.startsWith("set") || t.startsWith("unordered_set") || t.startsWith("queue") || t.startsWith("stack")) return parts[0].trim();
+  const parts = m[1]!.split(",");
+  if (t.startsWith("vector") || t.startsWith("set") || t.startsWith("unordered_set") || t.startsWith("queue") || t.startsWith("stack")) return (parts[0] ?? "int").trim();
   if (t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("pair")) return parts[1]?.trim() ?? "int";
   return "int";
 }
 function keyType(t: string): string {
   const m = t.match(/<(.*)>$/);
   if (!m) return "int";
-  const parts = m[1].split(",");
-  if (t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("pair")) return parts[0].trim();
+  const parts = m[1]!.split(",");
+  if (t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("pair")) return (parts[0] ?? "int").trim();
   return "int";
 }
 
@@ -619,11 +619,11 @@ function defaultVal(t: string): any {
 class InputStream {
   s: string; p = 0;
   constructor(s: string) { this.s = s; }
-  skipWs() { while (this.p < this.s.length && /\s/.test(this.s[this.p])) this.p++; }
+  skipWs() { while (this.p < this.s.length && /\s/.test((this.s[this.p] ?? ""))) this.p++; }
   readToken(): string {
     this.skipWs();
     let t = "";
-    while (this.p < this.s.length && !/\s/.test(this.s[this.p])) t += this.s[this.p++];
+    while (this.p < this.s.length && !/\s/.test(this.s[this.p] ?? " ")) t += this.s[this.p++];
     return t;
   }
   readInt(): number {
@@ -697,7 +697,9 @@ class Interp {
         return { stdout: this.stdout, exitCode: e.val.v | 0, steps: this.steps, truncated: false };
       }
       if (e instanceof LimitError) {
-        return { stdout: this.stdout, exitCode: 0, steps: this.steps, truncated: true, error: this.trace ? undefined : "Time limit exceeded" };
+        return this.trace
+          ? { stdout: this.stdout, exitCode: 0, steps: this.steps, truncated: true }
+          : { stdout: this.stdout, exitCode: 0, steps: this.steps, truncated: true, error: "Time limit exceeded" };
       }
       if (e instanceof InterpError) {
         return { stdout: this.stdout, exitCode: 1, steps: this.steps, truncated: false, error: e.message };
@@ -716,9 +718,9 @@ class Interp {
     const depth = this.frames.length;
     if (!depth) return;
     const top = this.frames[depth - 1];
-    top.currentLine = line;
+    top!.currentLine = line;
     // Frame id keeps two different calls at the same depth/line distinct.
-    const key = top.id + ":" + line;
+    const key = top!.id + ":" + line;
     if (key === this.lastKey) return;
     this.lastKey = key;
     if (this.steps.length >= this.maxSteps) throw new LimitError("trace cap");
@@ -729,8 +731,8 @@ class Interp {
     const frame = this.frames[this.frames.length - 1];
     const locals: TraceLocal[] = [];
     const arrays: TraceArray[] = [];
-    for (let s = frame.scopes.length - 1; s >= 0; s--) {
-      for (const [name, slot] of frame.scopes[s]) {
+    for (let s = frame!.scopes.length - 1; s >= 0; s--) {
+      for (const [name, slot] of frame!.scopes[s]!) {
         if (name.startsWith("__")) continue;
         locals.unshift({ name, type: slot.type, value: this.formatLocal(slot.value, slot.type) });
         const arr = this.containerValues(slot.value, slot.type);
@@ -746,7 +748,7 @@ class Interp {
     const stack: TraceFrame[] = this.frames
       .map((f) => ({ function: f.name, line: f.currentLine }))
       .reverse();
-    return { step: this.steps.length, line: frame.currentLine, function: frame.name, locals: dedupLocals, stack, arrays: dedupArrays };
+    return { step: this.steps.length, line: frame!.currentLine, function: frame!.name, locals: dedupLocals, stack, arrays: dedupArrays };
   }
 
 
@@ -802,7 +804,8 @@ class Interp {
   }
   private popFrame() { this.frames.pop(); this.lastKey = ""; }
   private curScope(): Map<string, VarSlot> {
-    return this.frames[this.frames.length - 1].scopes[this.frames[this.frames.length - 1].scopes.length - 1];
+    const f = this.frames[this.frames.length - 1]!;
+    return f.scopes[f.scopes.length - 1]!;
   }
   private declare(name: string, type: string, value: any) {
     this.curScope().set(name, { type, value });
@@ -810,7 +813,7 @@ class Interp {
   private lookup(name: string): VarSlot | null {
     const f = this.frames[this.frames.length - 1];
     if (f) {
-      for (let s = f.scopes.length - 1; s >= 0; s--) if (f.scopes[s].has(name)) return f.scopes[s].get(name)!;
+      for (let s = f.scopes.length - 1; s >= 0; s--) if (f.scopes[s]!.has(name)) return f.scopes[s]!.get(name)!;
     }
     if (this.globals.has(name)) return this.globals.get(name)!;
     return null;
@@ -823,7 +826,7 @@ class Interp {
     for (let i = 0; i < fn.params.length; i++) {
       const p = fn.params[i];
       const v = i < args.length ? args[i] : { v: defaultVal(p.type), t: p.type };
-      this.declare(p.name, p.type, this.coerce(v.v, p.type));
+      this.declare(p.name, p.type, this.coerce(v!.v, p.type));
     }
     // step at function entry (first line of body)
     const body = fn.body;
@@ -860,11 +863,11 @@ class Interp {
   execBlock(block: Node) {
     if (!block) return;
     const frame = this.frames[this.frames.length - 1];
-    frame.scopes.push(new Map());
+    frame!.scopes.push(new Map());
     try {
       for (const s of block.stmts) this.execStmt(s);
     } finally {
-      frame.scopes.pop();
+      frame!.scopes.pop();
     }
   }
 
@@ -875,7 +878,7 @@ class Interp {
       case "block": this.step(s.line); this.execBlock(s); return;
       case "decl": this.step(s.line); for (const d of s.decls) this.execDeclStmt(d); return;
       case "exprstmt": this.step(s.line); this.eval(s.e); return;
-      case "return": this.step(s.line); { const v = s.e ? this.eval(s.e) : { v: defaultVal(this.frames[this.frames.length - 1].ret), t: this.frames[this.frames.length - 1].ret }; throw new ReturnSignal(v); }
+      case "return": this.step(s.line); { const v = s.e ? this.eval(s.e) : { v: defaultVal(this.frames[this.frames.length - 1]!.ret), t: this.frames[this.frames.length - 1]!.ret }; throw new ReturnSignal(v); }
       case "break": this.step(s.line); throw new BreakSignal();
       case "continue": this.step(s.line); throw new ContinueSignal();
       case "if": {
@@ -904,7 +907,7 @@ class Interp {
       case "for": {
         this.step(s.line);
         const frame = this.frames[this.frames.length - 1];
-        frame.scopes.push(new Map());
+        frame!.scopes.push(new Map());
         try {
           if (s.init) this.execStmt(s.init);
           for (;;) {
@@ -915,7 +918,7 @@ class Interp {
             if (s.upd) this.eval(s.upd);
           }
         } finally {
-          frame.scopes.pop();
+          frame!.scopes.pop();
         }
         return;
       }
@@ -1190,8 +1193,8 @@ class Interp {
       const args = node.args.map((a: Node) => this.eval(a));
       switch (name) {
         case "abs": return { v: Math.abs(args[0].v), t: args[0].t };
-        case "max": return { v: Math.max(...args.map((a) => a.v)), t: "int" };
-        case "min": return { v: Math.min(...args.map((a) => a.v)), t: "int" };
+        case "max": return { v: Math.max(...args.map((a: Value) => a.v)), t: "int" };
+        case "min": return { v: Math.min(...args.map((a: Value) => a.v)), t: "int" };
         case "swap": { const a = this.resolveRef(node.args[0]); const b = this.resolveRef(node.args[1]); const t = a.get(); a.set(b.get()); b.set(t); return { v: t, t: a.type }; }
         case "sqrt": return { v: Math.sqrt(args[0].v), t: "double" };
         case "pow": return { v: Math.pow(args[0].v, args[1].v), t: "double" };
