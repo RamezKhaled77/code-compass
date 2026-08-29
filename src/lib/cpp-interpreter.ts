@@ -1253,7 +1253,7 @@ class Interp {
         case "size": case "length": return { v: o.length, t: "int" };
         case "empty": return { v: o.length === 0 ? 1 : 0, t: "bool" };
         case "substr": { const start = args.length ? this.eval(args[0]).v : 0; const len = args.length > 1 ? this.eval(args[1]).v : o.length - start; return { v: o.substr(start, len), t: "string" }; }
-        case "push_back": { const c = this.eval(args[0]).v; this.stdout; /* no-op */ o += String.fromCharCode(c); return { v: o, t: obj.t }; }
+        case "push_back": { const c = this.eval(args[0]).v; const ref = this.resolveRef(objNode); const ns = o + String.fromCharCode(c); ref.set(ns); return { v: ns, t: obj.t }; }
         case "clear": { /* mutate slot */ const ref = this.resolveRef(objNode); ref.set(""); return { v: "", t: "string" }; }
         case "c_str": return { v: o, t: "string" };
         case "find": { const k = this.eval(args[0]).v; return { v: o.indexOf(k), t: "int" }; }
