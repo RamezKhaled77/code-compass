@@ -8,7 +8,7 @@ import { CodeEditor } from "@/components/cp/CodeEditor";
 import { TracePlayer } from "@/components/cp/TracePlayer";
 import { VerdictPanel } from "@/components/cp/VerdictPanel";
 import { Button } from "@/components/ui/button";
-import { api, getBackendUrl } from "@/lib/cp-api";
+import { api, engine, getBackendUrl } from "@/lib/cp-api";
 import { BUILTIN_PROBLEMS } from "@/lib/problems-data";
 import { cn } from "@/lib/utils";
 import type { Problem, SubmissionResponse, TraceResponse } from "@/lib/cp-types";
@@ -84,10 +84,12 @@ function JudgePage() {
   };
 
   const run = async () => {
+    if (!problem) return;
     setRunning(true);
     setSubmission(null);
     try {
-      setSubmission(await api.submit(code, problemId));
+      const { result } = await engine.submit(code, problem, connected);
+      setSubmission(result);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -98,7 +100,7 @@ function JudgePage() {
   const visualize = async () => {
     setTracing(true);
     try {
-      const result = await api.trace(code, traceInput);
+      const { result } = await engine.trace(code, traceInput, connected);
       if (result.verdict === "CE") {
         setSubmission({
           verdict: "CE",
@@ -119,6 +121,7 @@ function JudgePage() {
     }
   };
 
+
   return (
     <main className="min-h-screen bg-background">
       {/* Top band */}
@@ -136,8 +139,12 @@ function JudgePage() {
             </div>
           </div>
           <nav className="ml-auto flex items-center gap-2 text-xs">
-            <span className="chip bg-paper font-mono">g++ -g -O0</span>
-            <span className="chip hidden bg-paper font-mono sm:inline-flex">gdb mi</span>
+            <span className="chip bg-paper font-mono">
+              {connected ? "g++ -g -O0" : "in-browser engine"}
+            </span>
+            <span className="chip hidden bg-paper font-mono sm:inline-flex">
+              {connected ? "gdb mi" : "step tracer"}
+            </span>
             <BackendDialog connected={connected} onChange={refreshBackend} />
           </nav>
         </div>
@@ -155,16 +162,19 @@ function JudgePage() {
         </section>
 
         {!connected && (
-          <div className="panel-raised flex flex-wrap items-center gap-2 bg-warn/50 p-3 text-xs">
-            <Terminal className="size-4" />
+          <div className="panel-raised flex flex-wrap items-center gap-2 bg-band p-3 text-xs">
+            <Terminal className="size-4 shrink-0" />
             <span>
-              No execution backend connected. Compilation and GDB tracing need Docker,
-              so run the FastAPI backend in <code className="font-mono">backend/</code>{" "}
-              and connect it under <strong>Backend</strong>. You can browse problems
-              and write code meanwhile.
+              Running on the built-in browser engine — Run and Visualize work right
+              now, no setup. It covers the C++ subset these problems use. For real{" "}
+              <code className="font-mono">g++</code> +{" "}
+              <code className="font-mono">gdb</code> on arbitrary code, start the
+              FastAPI backend in <code className="font-mono">backend/</code> and
+              connect it under <strong>Backend</strong>.
             </span>
           </div>
         )}
+
 
         <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
           {/* Problem list + statement */}

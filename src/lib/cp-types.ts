@@ -68,6 +68,7 @@ export interface TraceResponse {
   error?: string;
   verdict?: Verdict;
   compiler_output?: string;
+  source?: string;
 }
 
 export const VERDICT_LABEL: Record<Verdict, string> = {

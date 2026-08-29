@@ -38,7 +38,11 @@ const KEYWORDS = new Set([
   "sizeof", "true", "false", "nullptr",
 ]);
 
-function tokenize(src: string): Tok[] {
+function tokenize(source: string): Tok[] {
+  // Indexing past the end yields "" rather than undefined, which keeps the
+  // scanner below free of end-of-input guards on every character read.
+  const src = source;
+  const at = (k: number): string => src[k] ?? "";
   const toks: Tok[] = [];
   let i = 0;
   let line = 1;
@@ -49,7 +53,7 @@ function tokenize(src: string): Tok[] {
   const isDigit = (c: string) => c >= "0" && c <= "9";
 
   while (i < n) {
-    const c = src[i];
+    const c = at(i);
 
     // newline
     if (c === "\n") { line++; i++; continue; }
@@ -57,15 +61,15 @@ function tokenize(src: string): Tok[] {
     if (c === " " || c === "\t" || c === "\r") { i++; continue; }
 
     // line comment
-    if (c === "/" && src[i + 1] === "/") {
-      while (i < n && src[i] !== "\n") i++;
+    if (c === "/" && at(i + 1) === "/") {
+      while (i < n && at(i) !== "\n") i++;
       continue;
     }
     // block comment (preserve newlines for line counting)
-    if (c === "/" && src[i + 1] === "*") {
+    if (c === "/" && at(i + 1) === "*") {
       i += 2;
-      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
-        if (src[i] === "\n") line++;
+      while (i < n && !(at(i) === "*" && at(i + 1) === "/")) {
+        if (at(i) === "\n") line++;
         i++;
       }
       i += 2;
@@ -74,34 +78,34 @@ function tokenize(src: string): Tok[] {
 
     // preprocessor directive — skip to end of line but keep the newline
     if (c === "#") {
-      while (i < n && src[i] !== "\n") i++;
+      while (i < n && at(i) !== "\n") i++;
       continue;
     }
 
     // identifier / keyword
     if (isIdStart(c)) {
       let s = "";
-      while (i < n && isId(src[i])) s += src[i++];
+      while (i < n && isId(at(i))) s += at(i++);
       push(KEYWORDS.has(s) ? "kw" : "id", s);
       continue;
     }
 
     // number
-    if (isDigit(c) || (c === "." && isDigit(src[i + 1]))) {
+    if (isDigit(c) || (c === "." && isDigit(at(i + 1)))) {
       let s = "";
-      if (c === "0" && (src[i + 1] === "x" || src[i + 1] === "X")) {
+      if (c === "0" && (at(i + 1) === "x" || at(i + 1) === "X")) {
         i += 2;
-        while (i < n && /[0-9a-fA-F]/.test(src[i])) s += src[i++];
+        while (i < n && /[0-9a-fA-F]/.test(at(i))) s += at(i++);
         push("num", String(parseInt(s, 16)));
       } else {
         let isFloat = false;
-        while (i < n && (isDigit(src[i]) || src[i] === ".")) {
-          if (src[i] === ".") isFloat = true;
-          s += src[i++];
+        while (i < n && (isDigit(at(i)) || at(i) === ".")) {
+          if (at(i) === ".") isFloat = true;
+          s += at(i++);
         }
         // suffixes
-        while (i < n && /[fFuUlLdD]/.test(src[i])) {
-          if (/[fFdD]/.test(src[i])) isFloat = true;
+        while (i < n && /[fFuUlLdD]/.test(at(i))) {
+          if (/[fFdD]/.test(at(i))) isFloat = true;
           i++;
         }
         push("num", isFloat ? s : s);
@@ -114,12 +118,12 @@ function tokenize(src: string): Tok[] {
     if (c === "'") {
       i++;
       let ch: string;
-      if (src[i] === "\\") {
-        const e = src[i + 1];
+      if (at(i) === "\\") {
+        const e = at(i + 1);
         ch = { n: "\n", t: "\t", r: "\r", "0": "\0", "\\": "\\", "'": "'", '"': '"', a: "\x07", b: "\b", f: "\f", v: "\x0b" }[e] ?? e;
         i += 2;
-      } else { ch = src[i]; i++; }
-      if (src[i] === "'") i++;
+      } else { ch = at(i); i++; }
+      if (at(i) === "'") i++;
       push("char", ch);
       continue;
     }
@@ -128,12 +132,12 @@ function tokenize(src: string): Tok[] {
     if (c === '"') {
       i++;
       let s = "";
-      while (i < n && src[i] !== '"') {
-        if (src[i] === "\\") {
-          const e = src[i + 1];
+      while (i < n && at(i) !== '"') {
+        if (at(i) === "\\") {
+          const e = at(i + 1);
           s += { n: "\n", t: "\t", r: "\r", "0": "\0", "\\": "\\", "'": "'", '"': '"', a: "\x07", b: "\b", f: "\f", v: "\x0b" }[e] ?? e;
           i += 2;
-        } else { s += src[i++]; }
+        } else { s += at(i++); }
       }
       i++; // closing quote
       push("str", s);
@@ -164,12 +168,13 @@ class Parser {
   toks: Tok[];
   i = 0;
   funcs: Record<string, { params: { type: string; name: string }[]; body: Node; ret: string }> = {};
+  globalDecls: Node[] = [];
 
   constructor(toks: Tok[]) { this.toks = toks; }
 
-  peek(o = 0): Tok { return this.toks[this.i + o]; }
-  cur(): Tok { return this.toks[this.i]; }
-  next(): Tok { return this.toks[this.i++]; }
+  peek(o = 0): Tok { return this.toks[this.i + o] ?? this.toks[this.toks.length - 1]!; }
+  cur(): Tok { return this.toks[this.i] ?? this.toks[this.toks.length - 1]!; }
+  next(): Tok { return this.toks[this.i++] ?? this.toks[this.toks.length - 1]!; }
   at(t: string, v?: string): boolean {
     const k = this.cur();
     return k.t === t && (v === undefined || k.v === v);
@@ -191,8 +196,8 @@ class Parser {
     }
   }
 
-  parseProgram(): { funcs: typeof this.funcs; globals: Node[] } {
-    const globals: Node[] = [];
+  parseProgram(): { funcs: Parser["funcs"]; globals: Node[] } {
+    const globals: Node[] = this.globalDecls;
     while (!this.at("eof")) {
       if (this.at("kw", "using") || this.at("kw", "typedef")) {
         // skip to ;
@@ -208,16 +213,17 @@ class Parser {
       } else {
         // global var decl — back up name as declarator
         const decl = this.parseDeclaratorRest(type, name);
+        globals.push(decl);
         while (this.eat("op", ",")) {
           const nm = this.expect("id").v;
-          this.parseDeclaratorRest(type, nm);
+          globals.push(this.parseDeclaratorRest(type, nm));
         }
         this.expect("op", ";");
-        globals.push(decl);
       }
     }
     return { funcs: this.funcs, globals };
   }
+
 
   private parseFunction(ret: string, name: string) {
     this.expect("op", "(");
@@ -472,9 +478,9 @@ class Parser {
       const k = this.cur();
       if (k.t !== "op" || !(k.v in this.BINOP)) break;
       const bp = this.BINOP[k.v];
-      if (bp < minbp) break;
+      if (bp === undefined || bp < minbp) break;
       this.i++;
-      const right = this.parseBinary(bp + 1);
+      const right = this.parseBinary(bp! + 1);
       left = { k: "bin", op: k.v, left, right, line: k.line };
     }
     return left;
@@ -586,16 +592,16 @@ function elemType(t: string): string {
   // vector<int> -> int ; unordered_map<int,int> -> int (value)
   const m = t.match(/<(.*)>$/);
   if (!m) return "int";
-  const parts = m[1].split(",");
-  if (t.startsWith("vector") || t.startsWith("set") || t.startsWith("unordered_set") || t.startsWith("queue") || t.startsWith("stack")) return parts[0].trim();
+  const parts = m[1]!.split(",");
+  if (t.startsWith("vector") || t.startsWith("set") || t.startsWith("unordered_set") || t.startsWith("queue") || t.startsWith("stack")) return (parts[0] ?? "int").trim();
   if (t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("pair")) return parts[1]?.trim() ?? "int";
   return "int";
 }
 function keyType(t: string): string {
   const m = t.match(/<(.*)>$/);
   if (!m) return "int";
-  const parts = m[1].split(",");
-  if (t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("pair")) return parts[0].trim();
+  const parts = m[1]!.split(",");
+  if (t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("pair")) return (parts[0] ?? "int").trim();
   return "int";
 }
 
@@ -604,18 +610,20 @@ function defaultVal(t: string): any {
   if (t === "double" || t === "float") return 0;
   if (t === "bool") return 0;
   if (t === "string") return "";
-  if (t.startsWith("vector") || t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("set") || t.startsWith("pair")) return null;
+  if (t.startsWith("vector") || t.includes("[")) return [];
+  if (t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("set") || t.startsWith("unordered_set")) return new Map();
+  if (t.startsWith("pair")) return { first: 0, second: 0 };
   return 0;
 }
 
 class InputStream {
   s: string; p = 0;
   constructor(s: string) { this.s = s; }
-  skipWs() { while (this.p < this.s.length && /\s/.test(this.s[this.p])) this.p++; }
+  skipWs() { while (this.p < this.s.length && /\s/.test((this.s[this.p] ?? ""))) this.p++; }
   readToken(): string {
     this.skipWs();
     let t = "";
-    while (this.p < this.s.length && !/\s/.test(this.s[this.p])) t += this.s[this.p++];
+    while (this.p < this.s.length && !/\s/.test(this.s[this.p] ?? " ")) t += this.s[this.p++];
     return t;
   }
   readInt(): number {
@@ -642,7 +650,7 @@ class InputStream {
 }
 
 interface VarSlot { type: string; value: any; }
-interface Frame { name: string; scopes: Map<string, VarSlot>[]; currentLine: number; ret: string; }
+interface Frame { id: number; name: string; scopes: Map<string, VarSlot>[]; currentLine: number; ret: string; }
 
 class Interp {
   parser: Parser;
@@ -655,6 +663,7 @@ class Interp {
   frames: Frame[] = [];
   globals: Map<string, VarSlot> = new Map();
   lastKey = "";
+  frameSeq = 0;
 
   constructor(parser: Parser, input: string, opts: { trace: boolean; maxSteps: number; opBudget: number }) {
     this.parser = parser;
@@ -666,18 +675,31 @@ class Interp {
 
   run(): { stdout: string; exitCode: number; error?: string; steps: TraceStep[]; truncated: boolean } {
     try {
-      // execute global decls (rare)
-      for (const g of this.parser.parseProgram().globals) this.execDeclStmt(g);
+      // Global declarations evaluate into the global scope before main runs.
+      if (this.parser.globalDecls.length) {
+        this.frames.push({ id: 0, name: "::globals", scopes: [this.globals], currentLine: 0, ret: "void" });
+        const wasTracing = this.trace;
+        this.trace = false;
+        try {
+          for (const g of this.parser.globalDecls) this.execDeclStmt(g);
+        } finally {
+          this.trace = wasTracing;
+          this.frames.pop();
+        }
+      }
       const main = this.parser.funcs["main"];
-      if (!main) throw new Error("no main() function");
-      this.callFunction("main", main, []);
-      return { stdout: this.stdout, exitCode: 0, steps: this.steps, truncated: false };
+      if (!main) throw new InterpError("no main() function found");
+      const ret = this.callFunction("main", main, []);
+      return { stdout: this.stdout, exitCode: ret.v | 0, steps: this.steps, truncated: false };
+
     } catch (e) {
       if (e instanceof ReturnSignal) {
         return { stdout: this.stdout, exitCode: e.val.v | 0, steps: this.steps, truncated: false };
       }
       if (e instanceof LimitError) {
-        return { stdout: this.stdout, exitCode: 0, steps: this.steps, truncated: true, error: this.trace ? undefined : "Time limit exceeded" };
+        return this.trace
+          ? { stdout: this.stdout, exitCode: 0, steps: this.steps, truncated: true }
+          : { stdout: this.stdout, exitCode: 0, steps: this.steps, truncated: true, error: "Time limit exceeded" };
       }
       if (e instanceof InterpError) {
         return { stdout: this.stdout, exitCode: 1, steps: this.steps, truncated: false, error: e.message };
@@ -696,8 +718,9 @@ class Interp {
     const depth = this.frames.length;
     if (!depth) return;
     const top = this.frames[depth - 1];
-    top.currentLine = line;
-    const key = depth + ":" + line;
+    top!.currentLine = line;
+    // Frame id keeps two different calls at the same depth/line distinct.
+    const key = top!.id + ":" + line;
     if (key === this.lastKey) return;
     this.lastKey = key;
     if (this.steps.length >= this.maxSteps) throw new LimitError("trace cap");
@@ -708,8 +731,8 @@ class Interp {
     const frame = this.frames[this.frames.length - 1];
     const locals: TraceLocal[] = [];
     const arrays: TraceArray[] = [];
-    for (let s = frame.scopes.length - 1; s >= 0; s--) {
-      for (const [name, slot] of frame.scopes[s]) {
+    for (let s = frame!.scopes.length - 1; s >= 0; s--) {
+      for (const [name, slot] of frame!.scopes[s]!) {
         if (name.startsWith("__")) continue;
         locals.unshift({ name, type: slot.type, value: this.formatLocal(slot.value, slot.type) });
         const arr = this.containerValues(slot.value, slot.type);
@@ -721,9 +744,13 @@ class Interp {
     const dedupLocals = locals.filter((l) => (seen.has(l.name) ? false : (seen.add(l.name), true)));
     const seenA = new Set<string>();
     const dedupArrays = arrays.filter((a) => (seenA.has(a.name) ? false : (seenA.add(a.name), true)));
-    const stack: TraceFrame[] = this.frames.map((f) => ({ function: f.name, line: f.currentLine }));
-    return { step: this.steps.length, line: frame.currentLine, function: frame.name, locals: dedupLocals, stack, arrays: dedupArrays };
+    // Top frame first, matching the call-stack panel's expectation.
+    const stack: TraceFrame[] = this.frames
+      .map((f) => ({ function: f.name, line: f.currentLine }))
+      .reverse();
+    return { step: this.steps.length, line: frame!.currentLine, function: frame!.name, locals: dedupLocals, stack, arrays: dedupArrays };
   }
+
 
   private formatLocal(value: any, t: string): string {
     if (value === null) return "null";
@@ -773,11 +800,12 @@ class Interp {
 
   // ---- scope ----
   private pushFrame(name: string, ret: string) {
-    this.frames.push({ name, scopes: [new Map()], currentLine: 0, ret });
+    this.frames.push({ id: ++this.frameSeq, name, scopes: [new Map()], currentLine: 0, ret });
   }
   private popFrame() { this.frames.pop(); this.lastKey = ""; }
   private curScope(): Map<string, VarSlot> {
-    return this.frames[this.frames.length - 1].scopes[this.frames[this.frames.length - 1].scopes.length - 1];
+    const f = this.frames[this.frames.length - 1]!;
+    return f.scopes[f.scopes.length - 1]!;
   }
   private declare(name: string, type: string, value: any) {
     this.curScope().set(name, { type, value });
@@ -785,7 +813,7 @@ class Interp {
   private lookup(name: string): VarSlot | null {
     const f = this.frames[this.frames.length - 1];
     if (f) {
-      for (let s = f.scopes.length - 1; s >= 0; s--) if (f.scopes[s].has(name)) return f.scopes[s].get(name)!;
+      for (let s = f.scopes.length - 1; s >= 0; s--) if (f.scopes[s]!.has(name)) return f.scopes[s]!.get(name)!;
     }
     if (this.globals.has(name)) return this.globals.get(name)!;
     return null;
@@ -798,7 +826,7 @@ class Interp {
     for (let i = 0; i < fn.params.length; i++) {
       const p = fn.params[i];
       const v = i < args.length ? args[i] : { v: defaultVal(p.type), t: p.type };
-      this.declare(p.name, p.type, this.coerce(v.v, p.type));
+      this.declare(p.name, p.type, this.coerce(v!.v, p.type));
     }
     // step at function entry (first line of body)
     const body = fn.body;
@@ -835,11 +863,11 @@ class Interp {
   execBlock(block: Node) {
     if (!block) return;
     const frame = this.frames[this.frames.length - 1];
-    frame.scopes.push(new Map());
+    frame!.scopes.push(new Map());
     try {
       for (const s of block.stmts) this.execStmt(s);
     } finally {
-      frame.scopes.pop();
+      frame!.scopes.pop();
     }
   }
 
@@ -850,7 +878,7 @@ class Interp {
       case "block": this.step(s.line); this.execBlock(s); return;
       case "decl": this.step(s.line); for (const d of s.decls) this.execDeclStmt(d); return;
       case "exprstmt": this.step(s.line); this.eval(s.e); return;
-      case "return": this.step(s.line); { const v = s.e ? this.eval(s.e) : { v: defaultVal(this.frames[this.frames.length - 1].ret), t: this.frames[this.frames.length - 1].ret }; throw new ReturnSignal(v); }
+      case "return": this.step(s.line); { const v = s.e ? this.eval(s.e) : { v: defaultVal(this.frames[this.frames.length - 1]!.ret), t: this.frames[this.frames.length - 1]!.ret }; throw new ReturnSignal(v); }
       case "break": this.step(s.line); throw new BreakSignal();
       case "continue": this.step(s.line); throw new ContinueSignal();
       case "if": {
@@ -879,7 +907,7 @@ class Interp {
       case "for": {
         this.step(s.line);
         const frame = this.frames[this.frames.length - 1];
-        frame.scopes.push(new Map());
+        frame!.scopes.push(new Map());
         try {
           if (s.init) this.execStmt(s.init);
           for (;;) {
@@ -890,7 +918,7 @@ class Interp {
             if (s.upd) this.eval(s.upd);
           }
         } finally {
-          frame.scopes.pop();
+          frame!.scopes.pop();
         }
         return;
       }
@@ -1165,8 +1193,8 @@ class Interp {
       const args = node.args.map((a: Node) => this.eval(a));
       switch (name) {
         case "abs": return { v: Math.abs(args[0].v), t: args[0].t };
-        case "max": return { v: Math.max(...args.map((a) => a.v)), t: "int" };
-        case "min": return { v: Math.min(...args.map((a) => a.v)), t: "int" };
+        case "max": return { v: Math.max(...args.map((a: Value) => a.v)), t: "int" };
+        case "min": return { v: Math.min(...args.map((a: Value) => a.v)), t: "int" };
         case "swap": { const a = this.resolveRef(node.args[0]); const b = this.resolveRef(node.args[1]); const t = a.get(); a.set(b.get()); b.set(t); return { v: t, t: a.type }; }
         case "sqrt": return { v: Math.sqrt(args[0].v), t: "double" };
         case "pow": return { v: Math.pow(args[0].v, args[1].v), t: "double" };
@@ -1240,7 +1268,7 @@ class Interp {
         case "size": case "length": return { v: o.length, t: "int" };
         case "empty": return { v: o.length === 0 ? 1 : 0, t: "bool" };
         case "substr": { const start = args.length ? this.eval(args[0]).v : 0; const len = args.length > 1 ? this.eval(args[1]).v : o.length - start; return { v: o.substr(start, len), t: "string" }; }
-        case "push_back": { const c = this.eval(args[0]).v; this.stdout; /* no-op */ o += String.fromCharCode(c); return { v: o, t: obj.t }; }
+        case "push_back": { const c = this.eval(args[0]).v; const ref = this.resolveRef(objNode); const ns = o + String.fromCharCode(c); ref.set(ns); return { v: ns, t: obj.t }; }
         case "clear": { /* mutate slot */ const ref = this.resolveRef(objNode); ref.set(""); return { v: "", t: "string" }; }
         case "c_str": return { v: o, t: "string" };
         case "find": { const k = this.eval(args[0]).v; return { v: o.indexOf(k), t: "int" }; }
@@ -1293,7 +1321,7 @@ export function judgeCode(code: string, tests: { input: string; expected: string
   const results: TestResult[] = [];
   let verdict: Verdict = "AC";
   for (let idx = 0; idx < tests.length; idx++) {
-    const test = tests[idx];
+    const test = tests[idx]!;
     const interp = new Interp(parser, test.input, { trace: false, maxSteps: 0, opBudget: 5_000_000 });
     const r = interp.run();
     let status: Verdict;
@@ -1330,8 +1358,8 @@ export function traceCode(code: string, input: string, maxSteps = 2000): TraceRe
     steps: r.steps,
     truncated: r.truncated,
     stdout: r.stdout,
-    error: r.error,
     source: code,
+    ...(r.error ? { error: r.error } : {}),
   };
 }
 
