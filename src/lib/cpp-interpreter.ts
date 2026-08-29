@@ -42,7 +42,7 @@ function tokenize(source: string): Tok[] {
   // Indexing past the end yields "" rather than undefined, which keeps the
   // scanner below free of end-of-input guards on every character read.
   const src = source;
-  const at = (k: number): string => at(k) ?? "";
+  const at = (k: number): string => src[k] ?? "";
   const toks: Tok[] = [];
   let i = 0;
   let line = 1;
