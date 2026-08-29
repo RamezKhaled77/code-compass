@@ -193,7 +193,7 @@ class Parser {
   }
 
   parseProgram(): { funcs: typeof this.funcs; globals: Node[] } {
-    const globals: Node[] = [];
+    const globals: Node[] = this.globalDecls;
     while (!this.at("eof")) {
       if (this.at("kw", "using") || this.at("kw", "typedef")) {
         // skip to ;
@@ -209,16 +209,17 @@ class Parser {
       } else {
         // global var decl — back up name as declarator
         const decl = this.parseDeclaratorRest(type, name);
+        globals.push(decl);
         while (this.eat("op", ",")) {
           const nm = this.expect("id").v;
-          this.parseDeclaratorRest(type, nm);
+          globals.push(this.parseDeclaratorRest(type, nm));
         }
         this.expect("op", ";");
-        globals.push(decl);
       }
     }
     return { funcs: this.funcs, globals };
   }
+
 
   private parseFunction(ret: string, name: string) {
     this.expect("op", "(");
