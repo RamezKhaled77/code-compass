@@ -668,12 +668,23 @@ class Interp {
 
   run(): { stdout: string; exitCode: number; error?: string; steps: TraceStep[]; truncated: boolean } {
     try {
-      // execute global decls (rare)
-      for (const g of this.parser.parseProgram().globals) this.execDeclStmt(g);
+      // Global declarations evaluate into the global scope before main runs.
+      if (this.parser.globalDecls.length) {
+        this.frames.push({ name: "::globals", scopes: [this.globals], currentLine: 0, ret: "void" });
+        const wasTracing = this.trace;
+        this.trace = false;
+        try {
+          for (const g of this.parser.globalDecls) this.execDeclStmt(g);
+        } finally {
+          this.trace = wasTracing;
+          this.frames.pop();
+        }
+      }
       const main = this.parser.funcs["main"];
-      if (!main) throw new Error("no main() function");
-      this.callFunction("main", main, []);
-      return { stdout: this.stdout, exitCode: 0, steps: this.steps, truncated: false };
+      if (!main) throw new InterpError("no main() function found");
+      const ret = this.callFunction("main", main, []);
+      return { stdout: this.stdout, exitCode: ret.v | 0, steps: this.steps, truncated: false };
+
     } catch (e) {
       if (e instanceof ReturnSignal) {
         return { stdout: this.stdout, exitCode: e.val.v | 0, steps: this.steps, truncated: false };
