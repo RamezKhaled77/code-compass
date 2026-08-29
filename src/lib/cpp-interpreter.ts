@@ -38,7 +38,10 @@ const KEYWORDS = new Set([
   "sizeof", "true", "false", "nullptr",
 ]);
 
-function tokenize(src: string): Tok[] {
+function tokenize(source: string): Tok[] {
+  // Indexing past the end yields "" rather than undefined, which keeps the
+  // scanner below free of end-of-input guards on every character read.
+  const src = source as unknown as string & { [k: number]: string };
   const toks: Tok[] = [];
   let i = 0;
   let line = 1;
