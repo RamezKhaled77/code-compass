@@ -41,7 +41,8 @@ const KEYWORDS = new Set([
 function tokenize(source: string): Tok[] {
   // Indexing past the end yields "" rather than undefined, which keeps the
   // scanner below free of end-of-input guards on every character read.
-  const src = source as unknown as string & { [k: number]: string };
+  const src = source;
+  const at = (k: number): string => at(k) ?? "";
   const toks: Tok[] = [];
   let i = 0;
   let line = 1;
@@ -52,7 +53,7 @@ function tokenize(source: string): Tok[] {
   const isDigit = (c: string) => c >= "0" && c <= "9";
 
   while (i < n) {
-    const c = src[i];
+    const c = at(i);
 
     // newline
     if (c === "\n") { line++; i++; continue; }
@@ -60,15 +61,15 @@ function tokenize(source: string): Tok[] {
     if (c === " " || c === "\t" || c === "\r") { i++; continue; }
 
     // line comment
-    if (c === "/" && src[i + 1] === "/") {
-      while (i < n && src[i] !== "\n") i++;
+    if (c === "/" && at(i + 1) === "/") {
+      while (i < n && at(i) !== "\n") i++;
       continue;
     }
     // block comment (preserve newlines for line counting)
-    if (c === "/" && src[i + 1] === "*") {
+    if (c === "/" && at(i + 1) === "*") {
       i += 2;
-      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
-        if (src[i] === "\n") line++;
+      while (i < n && !(at(i) === "*" && at(i + 1) === "/")) {
+        if (at(i) === "\n") line++;
         i++;
       }
       i += 2;
@@ -77,34 +78,34 @@ function tokenize(source: string): Tok[] {
 
     // preprocessor directive — skip to end of line but keep the newline
     if (c === "#") {
-      while (i < n && src[i] !== "\n") i++;
+      while (i < n && at(i) !== "\n") i++;
       continue;
     }
 
     // identifier / keyword
     if (isIdStart(c)) {
       let s = "";
-      while (i < n && isId(src[i])) s += src[i++];
+      while (i < n && isId(at(i))) s += at(i++);
       push(KEYWORDS.has(s) ? "kw" : "id", s);
       continue;
     }
 
     // number
-    if (isDigit(c) || (c === "." && isDigit(src[i + 1]))) {
+    if (isDigit(c) || (c === "." && isDigit(at(i + 1)))) {
       let s = "";
-      if (c === "0" && (src[i + 1] === "x" || src[i + 1] === "X")) {
+      if (c === "0" && (at(i + 1) === "x" || at(i + 1) === "X")) {
         i += 2;
-        while (i < n && /[0-9a-fA-F]/.test(src[i])) s += src[i++];
+        while (i < n && /[0-9a-fA-F]/.test(at(i))) s += at(i++);
         push("num", String(parseInt(s, 16)));
       } else {
         let isFloat = false;
-        while (i < n && (isDigit(src[i]) || src[i] === ".")) {
-          if (src[i] === ".") isFloat = true;
-          s += src[i++];
+        while (i < n && (isDigit(at(i)) || at(i) === ".")) {
+          if (at(i) === ".") isFloat = true;
+          s += at(i++);
         }
         // suffixes
-        while (i < n && /[fFuUlLdD]/.test(src[i])) {
-          if (/[fFdD]/.test(src[i])) isFloat = true;
+        while (i < n && /[fFuUlLdD]/.test(at(i))) {
+          if (/[fFdD]/.test(at(i))) isFloat = true;
           i++;
         }
         push("num", isFloat ? s : s);
@@ -117,12 +118,12 @@ function tokenize(source: string): Tok[] {
     if (c === "'") {
       i++;
       let ch: string;
-      if (src[i] === "\\") {
-        const e = src[i + 1];
+      if (at(i) === "\\") {
+        const e = at(i + 1);
         ch = { n: "\n", t: "\t", r: "\r", "0": "\0", "\\": "\\", "'": "'", '"': '"', a: "\x07", b: "\b", f: "\f", v: "\x0b" }[e] ?? e;
         i += 2;
-      } else { ch = src[i]; i++; }
-      if (src[i] === "'") i++;
+      } else { ch = at(i); i++; }
+      if (at(i) === "'") i++;
       push("char", ch);
       continue;
     }
@@ -131,12 +132,12 @@ function tokenize(source: string): Tok[] {
     if (c === '"') {
       i++;
       let s = "";
-      while (i < n && src[i] !== '"') {
-        if (src[i] === "\\") {
-          const e = src[i + 1];
+      while (i < n && at(i) !== '"') {
+        if (at(i) === "\\") {
+          const e = at(i + 1);
           s += { n: "\n", t: "\t", r: "\r", "0": "\0", "\\": "\\", "'": "'", '"': '"', a: "\x07", b: "\b", f: "\f", v: "\x0b" }[e] ?? e;
           i += 2;
-        } else { s += src[i++]; }
+        } else { s += at(i++); }
       }
       i++; // closing quote
       push("str", s);
