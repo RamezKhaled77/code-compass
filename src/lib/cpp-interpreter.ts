@@ -164,6 +164,7 @@ class Parser {
   toks: Tok[];
   i = 0;
   funcs: Record<string, { params: { type: string; name: string }[]; body: Node; ret: string }> = {};
+  globalDecls: Node[] = [];
 
   constructor(toks: Tok[]) { this.toks = toks; }
 
