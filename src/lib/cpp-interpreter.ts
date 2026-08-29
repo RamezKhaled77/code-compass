@@ -712,7 +712,8 @@ class Interp {
     if (!depth) return;
     const top = this.frames[depth - 1];
     top.currentLine = line;
-    const key = depth + ":" + line;
+    // Frame id keeps two different calls at the same depth/line distinct.
+    const key = top.id + ":" + line;
     if (key === this.lastKey) return;
     this.lastKey = key;
     if (this.steps.length >= this.maxSteps) throw new LimitError("trace cap");
@@ -736,9 +737,13 @@ class Interp {
     const dedupLocals = locals.filter((l) => (seen.has(l.name) ? false : (seen.add(l.name), true)));
     const seenA = new Set<string>();
     const dedupArrays = arrays.filter((a) => (seenA.has(a.name) ? false : (seenA.add(a.name), true)));
-    const stack: TraceFrame[] = this.frames.map((f) => ({ function: f.name, line: f.currentLine }));
+    // Top frame first, matching the call-stack panel's expectation.
+    const stack: TraceFrame[] = this.frames
+      .map((f) => ({ function: f.name, line: f.currentLine }))
+      .reverse();
     return { step: this.steps.length, line: frame.currentLine, function: frame.name, locals: dedupLocals, stack, arrays: dedupArrays };
   }
+
 
   private formatLocal(value: any, t: string): string {
     if (value === null) return "null";
