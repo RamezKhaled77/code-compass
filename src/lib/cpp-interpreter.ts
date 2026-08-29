@@ -794,7 +794,7 @@ class Interp {
 
   // ---- scope ----
   private pushFrame(name: string, ret: string) {
-    this.frames.push({ name, scopes: [new Map()], currentLine: 0, ret });
+    this.frames.push({ id: ++this.frameSeq, name, scopes: [new Map()], currentLine: 0, ret });
   }
   private popFrame() { this.frames.pop(); this.lastKey = ""; }
   private curScope(): Map<string, VarSlot> {
