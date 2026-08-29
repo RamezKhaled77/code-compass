@@ -606,7 +606,9 @@ function defaultVal(t: string): any {
   if (t === "double" || t === "float") return 0;
   if (t === "bool") return 0;
   if (t === "string") return "";
-  if (t.startsWith("vector") || t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("set") || t.startsWith("pair")) return null;
+  if (t.startsWith("vector") || t.includes("[")) return [];
+  if (t.startsWith("map") || t.startsWith("unordered_map") || t.startsWith("set") || t.startsWith("unordered_set")) return new Map();
+  if (t.startsWith("pair")) return { first: 0, second: 0 };
   return 0;
 }
 
