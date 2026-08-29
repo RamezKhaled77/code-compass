@@ -139,8 +139,12 @@ function JudgePage() {
             </div>
           </div>
           <nav className="ml-auto flex items-center gap-2 text-xs">
-            <span className="chip bg-paper font-mono">g++ -g -O0</span>
-            <span className="chip hidden bg-paper font-mono sm:inline-flex">gdb mi</span>
+            <span className="chip bg-paper font-mono">
+              {connected ? "g++ -g -O0" : "in-browser engine"}
+            </span>
+            <span className="chip hidden bg-paper font-mono sm:inline-flex">
+              {connected ? "gdb mi" : "step tracer"}
+            </span>
             <BackendDialog connected={connected} onChange={refreshBackend} />
           </nav>
         </div>
@@ -158,16 +162,19 @@ function JudgePage() {
         </section>
 
         {!connected && (
-          <div className="panel-raised flex flex-wrap items-center gap-2 bg-warn/50 p-3 text-xs">
-            <Terminal className="size-4" />
+          <div className="panel-raised flex flex-wrap items-center gap-2 bg-band p-3 text-xs">
+            <Terminal className="size-4 shrink-0" />
             <span>
-              No execution backend connected. Compilation and GDB tracing need Docker,
-              so run the FastAPI backend in <code className="font-mono">backend/</code>{" "}
-              and connect it under <strong>Backend</strong>. You can browse problems
-              and write code meanwhile.
+              Running on the built-in browser engine — Run and Visualize work right
+              now, no setup. It covers the C++ subset these problems use. For real{" "}
+              <code className="font-mono">g++</code> +{" "}
+              <code className="font-mono">gdb</code> on arbitrary code, start the
+              FastAPI backend in <code className="font-mono">backend/</code> and
+              connect it under <strong>Backend</strong>.
             </span>
           </div>
         )}
+
 
         <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
           {/* Problem list + statement */}
