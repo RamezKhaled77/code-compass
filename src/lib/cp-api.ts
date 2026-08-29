@@ -51,3 +51,36 @@ export const api = {
       body: JSON.stringify({ code, input, max_steps: maxSteps }),
     }),
 };
+
+/**
+ * Engine facade used by the UI.
+ *
+ * When a Docker backend is connected it wins — that path is real g++ / GDB.
+ * Otherwise everything runs in the browser through the built-in interpreter,
+ * so Judge and Trace work with no setup at all.
+ */
+export const engine = {
+  async submit(
+    code: string,
+    problem: Problem,
+    useBackend: boolean,
+  ): Promise<{ result: SubmissionResponse; engine: "backend" | "browser" }> {
+    if (useBackend && getBackendUrl()) {
+      return { result: await api.submit(code, problem.id), engine: "backend" };
+    }
+    const { judgeCode } = await import("./cpp-interpreter");
+    return { result: judgeCode(code, problem.tests ?? []), engine: "browser" };
+  },
+  async trace(
+    code: string,
+    input: string,
+    useBackend: boolean,
+    maxSteps = 2000,
+  ): Promise<{ result: TraceResponse; engine: "backend" | "browser" }> {
+    if (useBackend && getBackendUrl()) {
+      return { result: await api.trace(code, input, maxSteps), engine: "backend" };
+    }
+    const { traceCode } = await import("./cpp-interpreter");
+    return { result: traceCode(code, input, maxSteps), engine: "browser" };
+  },
+};
