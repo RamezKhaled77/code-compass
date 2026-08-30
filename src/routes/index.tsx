@@ -297,10 +297,12 @@ function JudgePage() {
                 htmlFor="trace-input"
                 className="font-display text-xs font-bold"
               >
-                Visualization input
+                {isPlayground ? "Custom input (stdin)" : "Visualization input"}
               </label>
               <p className="text-[11px] text-muted-foreground">
-                Keep it small — tracing steps line by line and caps at 2000 steps.
+                {isPlayground
+                  ? "Fed to your program on Run and Visualize."
+                  : "Keep it small — tracing steps line by line and caps at 2000 steps."}
               </p>
               <textarea
                 id="trace-input"
@@ -310,6 +312,25 @@ function JudgePage() {
                 spellCheck={false}
                 className="panel w-full resize-y p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
               />
+              {isPlayground && (
+                <>
+                  <label
+                    htmlFor="expected-output"
+                    className="block pt-1 font-display text-xs font-bold"
+                  >
+                    Expected output <span className="font-normal text-muted-foreground">(optional)</span>
+                  </label>
+                  <textarea
+                    id="expected-output"
+                    value={expectedOutput}
+                    onChange={(e) => setExpectedOutput(e.target.value)}
+                    rows={3}
+                    spellCheck={false}
+                    placeholder="Leave empty to just check it runs"
+                    className="panel w-full resize-y p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </>
+              )}
             </div>
           </aside>
 
