@@ -35,9 +35,9 @@ export const Route = createFileRoute("/")({
 
 function JudgePage() {
   const [problems, setProblems] = useState<Problem[]>(BUILTIN_PROBLEMS);
-  const [problemId, setProblemId] = useState(BUILTIN_PROBLEMS[0].id);
-  const [code, setCode] = useState(BUILTIN_PROBLEMS[0].starter);
-  const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0].tests?.[0]?.input ?? "");
+  const [problemId, setProblemId] = useState(BUILTIN_PROBLEMS[0]!.id);
+  const [code, setCode] = useState(BUILTIN_PROBLEMS[0]!.starter);
+  const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0]!.tests?.[0]?.input ?? "");
   const [submission, setSubmission] = useState<SubmissionResponse | null>(null);
   const [trace, setTrace] = useState<TraceResponse | null>(null);
   const [tracedSource, setTracedSource] = useState("");
@@ -285,17 +285,20 @@ function JudgePage() {
               <h2 className="font-display text-sm font-bold">Verdict</h2>
               {running && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" /> Compiling and running test
-                  cases in a sandbox…
+                  <Loader2 className="size-4 animate-spin" />{" "}
+                  {connected
+                    ? "Compiling and running test cases in a sandbox…"
+                    : "Running test cases in the browser engine…"}
                 </div>
               )}
               {!running && submission && <VerdictPanel data={submission} />}
               {!running && !submission && (
                 <p className="text-xs text-muted-foreground">
-                  Hit <strong>Run</strong> to compile with g++ and judge against every
-                  test case, or <strong>Visualize</strong> to step through execution
-                  under GDB.
+                  Hit <strong>Run</strong> to judge against every test case, or{" "}
+                  <strong>Visualize</strong> to step through execution
+                  {connected ? " under GDB." : " with the trace player."}
                 </p>
+
               )}
             </div>
           </section>
