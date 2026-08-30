@@ -259,7 +259,7 @@ function JudgePage() {
                 Problems
               </div>
               <ul>
-                {problems.map((p) => (
+                {[PLAYGROUND, ...problems].map((p) => (
                   <li key={p.id}>
                     <button
                       type="button"
