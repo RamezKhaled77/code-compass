@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Bug, Loader2, Play, Terminal } from "lucide-react";
+import { Bug, Eraser, Loader2, Play, Terminal } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -33,11 +33,46 @@ export const Route = createFileRoute("/")({
   component: JudgePage,
 });
 
+const PLAYGROUND: Problem = {
+  id: "playground",
+  title: "✎ Custom playground",
+  difficulty: "yours",
+  statement:
+    "Paste any C++ here. Provide your own stdin below (and optionally the expected output to check against), then Run or Visualize it.",
+  starter: `#include <iostream>
+#include <vector>
+using namespace std;
+
+int main() {
+    // your code here — reads from the custom input below
+    int n;
+    cin >> n;
+    cout << n * 2 << "\\n";
+    return 0;
+}
+`,
+  time_limit_ms: 2000,
+  memory_mb: 256,
+  tests: [],
+};
+
+const DRAFTS_KEY = "cpjudge.drafts";
+
+function loadDrafts(): Record<string, string> {
+  try {
+    return JSON.parse(window.localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
 function JudgePage() {
   const [problems, setProblems] = useState<Problem[]>(BUILTIN_PROBLEMS);
   const [problemId, setProblemId] = useState(BUILTIN_PROBLEMS[0]!.id);
-  const [code, setCode] = useState(BUILTIN_PROBLEMS[0]!.starter);
+  const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
+  const [code, setCode] = useState(() => loadDrafts()[BUILTIN_PROBLEMS[0]!.id] ?? BUILTIN_PROBLEMS[0]!.starter);
   const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0]!.tests?.[0]?.input ?? "");
+  const [expectedOutput, setExpectedOutput] = useState("");
   const [submission, setSubmission] = useState<SubmissionResponse | null>(null);
   const [trace, setTrace] = useState<TraceResponse | null>(null);
   const [tracedSource, setTracedSource] = useState("");
@@ -45,10 +80,27 @@ function JudgePage() {
   const [tracing, setTracing] = useState(false);
   const [connected, setConnected] = useState(false);
 
+  const isPlayground = problemId === PLAYGROUND.id;
+
   const problem = useMemo(
-    () => problems.find((p) => p.id === problemId) ?? problems[0],
-    [problems, problemId],
+    () => (isPlayground ? PLAYGROUND : (problems.find((p) => p.id === problemId) ?? problems[0])),
+    [problems, problemId, isPlayground],
   );
+
+  // Persist every keystroke as a draft for the current problem so code
+  // survives problem switches and page reloads.
+  const updateCode = (next: string) => {
+    setCode(next);
+    setDrafts((prev) => {
+      const merged = { ...prev, [problemId]: next };
+      try {
+        window.localStorage.setItem(DRAFTS_KEY, JSON.stringify(merged));
+      } catch {
+        /* storage full — ignore */
+      }
+      return merged;
+    });
+  };
 
   const refreshBackend = () => {
     const url = getBackendUrl();
@@ -71,9 +123,13 @@ function JudgePage() {
 
   const selectProblem = (p: Problem) => {
     setProblemId(p.id);
-    setCode(p.starter);
+    setCode(drafts[p.id] ?? p.starter);
     setSubmission(null);
     setTrace(null);
+    if (p.id === PLAYGROUND.id) {
+      setTraceInput((prev) => prev || "5");
+      return;
+    }
     if (p.tests?.[0]) setTraceInput(p.tests[0].input);
     else {
       api
@@ -88,8 +144,27 @@ function JudgePage() {
     setRunning(true);
     setSubmission(null);
     try {
-      const { result } = await engine.submit(code, problem, connected);
-      setSubmission(result);
+      if (isPlayground) {
+        // Custom code: one test from the user's own input. The browser engine
+        // always handles this — the backend only judges built-in problem ids.
+        const expected = expectedOutput;
+        const synthetic: Problem = {
+          ...PLAYGROUND,
+          tests: [{ input: traceInput, expected }],
+        };
+        const { result } = await engine.submit(code, synthetic, false);
+        // No expected output given → the goal is "does it run", so WA becomes AC.
+        if (!expected.trim()) {
+          for (const r of result.results) {
+            if (r.status === "WA") r.status = "AC";
+          }
+          if (result.verdict === "WA") result.verdict = "AC";
+        }
+        setSubmission(result);
+      } else {
+        const { result } = await engine.submit(code, problem, connected);
+        setSubmission(result);
+      }
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -184,7 +259,7 @@ function JudgePage() {
                 Problems
               </div>
               <ul>
-                {problems.map((p) => (
+                {[PLAYGROUND, ...problems].map((p) => (
                   <li key={p.id}>
                     <button
                       type="button"
@@ -222,10 +297,12 @@ function JudgePage() {
                 htmlFor="trace-input"
                 className="font-display text-xs font-bold"
               >
-                Visualization input
+                {isPlayground ? "Custom input (stdin)" : "Visualization input"}
               </label>
               <p className="text-[11px] text-muted-foreground">
-                Keep it small — tracing steps line by line and caps at 2000 steps.
+                {isPlayground
+                  ? "Fed to your program on Run and Visualize."
+                  : "Keep it small — tracing steps line by line and caps at 2000 steps."}
               </p>
               <textarea
                 id="trace-input"
@@ -235,6 +312,25 @@ function JudgePage() {
                 spellCheck={false}
                 className="panel w-full resize-y p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
               />
+              {isPlayground && (
+                <>
+                  <label
+                    htmlFor="expected-output"
+                    className="block pt-1 font-display text-xs font-bold"
+                  >
+                    Expected output <span className="font-normal text-muted-foreground">(optional)</span>
+                  </label>
+                  <textarea
+                    id="expected-output"
+                    value={expectedOutput}
+                    onChange={(e) => setExpectedOutput(e.target.value)}
+                    rows={3}
+                    spellCheck={false}
+                    placeholder="Leave empty to just check it runs"
+                    className="panel w-full resize-y p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </>
+              )}
             </div>
           </aside>
 
@@ -244,6 +340,19 @@ function JudgePage() {
               <div className="flex items-center gap-2 border-b bg-band px-3 py-2">
                 <span className="font-mono text-xs">main.cpp</span>
                 <div className="ml-auto flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="gap-1.5"
+                    title="Reset to starter code"
+                    onClick={() => {
+                      updateCode(problem?.starter ?? "");
+                      toast.message("Editor reset to starter code");
+                    }}
+                  >
+                    <Eraser className="size-4" />
+                    Reset
+                  </Button>
                   <Button size="sm" onClick={run} disabled={running} className="gap-1.5">
                     {running ? (
                       <Loader2 className="size-4 animate-spin" />
