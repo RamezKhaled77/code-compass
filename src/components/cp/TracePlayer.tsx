@@ -36,7 +36,7 @@ export function TracePlayer({
 
   const steps = trace.steps;
   const total = steps.length;
-  const step = steps[Math.min(index, total - 1)];
+  const step = steps[Math.min(index, total - 1)]!;
   const prevStep = index > 0 ? steps[index - 1] : undefined;
   const lines = useMemo(() => source.split("\n"), [source]);
 
