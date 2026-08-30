@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Bug, Loader2, Play, Terminal } from "lucide-react";
+import { Bug, Eraser, Loader2, Play, Terminal } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -340,6 +340,19 @@ function JudgePage() {
               <div className="flex items-center gap-2 border-b bg-band px-3 py-2">
                 <span className="font-mono text-xs">main.cpp</span>
                 <div className="ml-auto flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="gap-1.5"
+                    title="Reset to starter code"
+                    onClick={() => {
+                      updateCode(problem?.starter ?? "");
+                      toast.message("Editor reset to starter code");
+                    }}
+                  >
+                    <Eraser className="size-4" />
+                    Reset
+                  </Button>
                   <Button size="sm" onClick={run} disabled={running} className="gap-1.5">
                     {running ? (
                       <Loader2 className="size-4 animate-spin" />
