@@ -33,11 +33,46 @@ export const Route = createFileRoute("/")({
   component: JudgePage,
 });
 
+const PLAYGROUND: Problem = {
+  id: "playground",
+  title: "✎ Custom playground",
+  difficulty: "yours",
+  statement:
+    "Paste any C++ here. Provide your own stdin below (and optionally the expected output to check against), then Run or Visualize it.",
+  starter: `#include <iostream>
+#include <vector>
+using namespace std;
+
+int main() {
+    // your code here — reads from the custom input below
+    int n;
+    cin >> n;
+    cout << n * 2 << "\\n";
+    return 0;
+}
+`,
+  time_limit_ms: 2000,
+  memory_mb: 256,
+  tests: [],
+};
+
+const DRAFTS_KEY = "cpjudge.drafts";
+
+function loadDrafts(): Record<string, string> {
+  try {
+    return JSON.parse(window.localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
 function JudgePage() {
   const [problems, setProblems] = useState<Problem[]>(BUILTIN_PROBLEMS);
   const [problemId, setProblemId] = useState(BUILTIN_PROBLEMS[0]!.id);
-  const [code, setCode] = useState(BUILTIN_PROBLEMS[0]!.starter);
+  const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
+  const [code, setCode] = useState(() => loadDrafts()[BUILTIN_PROBLEMS[0]!.id] ?? BUILTIN_PROBLEMS[0]!.starter);
   const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0]!.tests?.[0]?.input ?? "");
+  const [expectedOutput, setExpectedOutput] = useState("");
   const [submission, setSubmission] = useState<SubmissionResponse | null>(null);
   const [trace, setTrace] = useState<TraceResponse | null>(null);
   const [tracedSource, setTracedSource] = useState("");
@@ -45,10 +80,27 @@ function JudgePage() {
   const [tracing, setTracing] = useState(false);
   const [connected, setConnected] = useState(false);
 
+  const isPlayground = problemId === PLAYGROUND.id;
+
   const problem = useMemo(
-    () => problems.find((p) => p.id === problemId) ?? problems[0],
-    [problems, problemId],
+    () => (isPlayground ? PLAYGROUND : (problems.find((p) => p.id === problemId) ?? problems[0])),
+    [problems, problemId, isPlayground],
   );
+
+  // Persist every keystroke as a draft for the current problem so code
+  // survives problem switches and page reloads.
+  const updateCode = (next: string) => {
+    setCode(next);
+    setDrafts((prev) => {
+      const merged = { ...prev, [problemId]: next };
+      try {
+        window.localStorage.setItem(DRAFTS_KEY, JSON.stringify(merged));
+      } catch {
+        /* storage full — ignore */
+      }
+      return merged;
+    });
+  };
 
   const refreshBackend = () => {
     const url = getBackendUrl();
@@ -71,9 +123,13 @@ function JudgePage() {
 
   const selectProblem = (p: Problem) => {
     setProblemId(p.id);
-    setCode(p.starter);
+    setCode(drafts[p.id] ?? p.starter);
     setSubmission(null);
     setTrace(null);
+    if (p.id === PLAYGROUND.id) {
+      setTraceInput((prev) => prev || "5");
+      return;
+    }
     if (p.tests?.[0]) setTraceInput(p.tests[0].input);
     else {
       api
@@ -88,8 +144,27 @@ function JudgePage() {
     setRunning(true);
     setSubmission(null);
     try {
-      const { result } = await engine.submit(code, problem, connected);
-      setSubmission(result);
+      if (isPlayground) {
+        // Custom code: one test from the user's own input. The browser engine
+        // always handles this — the backend only judges built-in problem ids.
+        const expected = expectedOutput;
+        const synthetic: Problem = {
+          ...PLAYGROUND,
+          tests: [{ input: traceInput, expected }],
+        };
+        const { result } = await engine.submit(code, synthetic, false);
+        // No expected output given → the goal is "does it run", so WA becomes AC.
+        if (!expected.trim()) {
+          for (const r of result.results) {
+            if (r.status === "WA") r.status = "AC";
+          }
+          if (result.verdict === "WA") result.verdict = "AC";
+        }
+        setSubmission(result);
+      } else {
+        const { result } = await engine.submit(code, problem, connected);
+        setSubmission(result);
+      }
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
