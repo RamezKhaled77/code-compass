@@ -35,9 +35,9 @@ export const Route = createFileRoute("/")({
 
 function JudgePage() {
   const [problems, setProblems] = useState<Problem[]>(BUILTIN_PROBLEMS);
-  const [problemId, setProblemId] = useState(BUILTIN_PROBLEMS[0].id);
-  const [code, setCode] = useState(BUILTIN_PROBLEMS[0].starter);
-  const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0].tests?.[0]?.input ?? "");
+  const [problemId, setProblemId] = useState(BUILTIN_PROBLEMS[0]!.id);
+  const [code, setCode] = useState(BUILTIN_PROBLEMS[0]!.starter);
+  const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0]!.tests?.[0]?.input ?? "");
   const [submission, setSubmission] = useState<SubmissionResponse | null>(null);
   const [trace, setTrace] = useState<TraceResponse | null>(null);
   const [tracedSource, setTracedSource] = useState("");
