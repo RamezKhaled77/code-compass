@@ -13,7 +13,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CallStackPanel, DataStructuresPanel, VariablesPanel } from "./TracePanels";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { isTypingTarget } from "@/lib/shortcuts";
 import type { TraceResponse } from "@/lib/cp-types";
+
 
 const SPEEDS = [0.5, 1, 2, 4];
 const TABS = ["Variables", "Call Stack", "Data Structures"] as const;
