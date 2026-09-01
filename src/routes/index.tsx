@@ -1,15 +1,27 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Bug, Eraser, Loader2, Play, Terminal } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import {
+  Bug,
+  Check,
+  ChevronDown,
+  Copy,
+  Eraser,
+  Keyboard,
+  Loader2,
+  Play,
+  Terminal,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { BackendDialog } from "@/components/cp/BackendDialog";
 import { CodeEditor } from "@/components/cp/CodeEditor";
+import { ShortcutsDialog } from "@/components/cp/ShortcutsDialog";
 import { TracePlayer } from "@/components/cp/TracePlayer";
 import { VerdictPanel } from "@/components/cp/VerdictPanel";
 import { Button } from "@/components/ui/button";
 import { api, engine, getBackendUrl } from "@/lib/cp-api";
 import { BUILTIN_PROBLEMS } from "@/lib/problems-data";
+import { isTypingTarget } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import type { Problem, SubmissionResponse, TraceResponse } from "@/lib/cp-types";
 
@@ -57,6 +69,7 @@ int main() {
 };
 
 const DRAFTS_KEY = "cpjudge.drafts";
+const LEVELS = ["Easy", "Medium", "Hard"] as const;
 
 function loadDrafts(): Record<string, string> {
   try {
@@ -79,13 +92,38 @@ function JudgePage() {
   const [running, setRunning] = useState(false);
   const [tracing, setTracing] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [openLevels, setOpenLevels] = useState<Record<string, boolean>>({
+    Easy: true,
+    Medium: true,
+    Hard: true,
+  });
 
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const isPlayground = problemId === PLAYGROUND.id;
 
   const problem = useMemo(
     () => (isPlayground ? PLAYGROUND : (problems.find((p) => p.id === problemId) ?? problems[0])),
     [problems, problemId, isPlayground],
   );
+
+  const grouped = useMemo(
+    () =>
+      LEVELS.map((level) => ({
+        level,
+        items: problems.filter((p) => p.difficulty.toLowerCase() === level.toLowerCase()),
+      })).filter((g) => g.items.length > 0),
+    [problems],
+  );
+
+  // Output of the last run, so the user can see what their program actually printed.
+  const programOutput = useMemo(() => {
+    if (!submission) return null;
+    const first = submission.results.find((r) => !r.hidden) ?? submission.results[0];
+    if (submission.verdict === "CE") return submission.compiler_output;
+    return first?.actual ?? "";
+  }, [submission]);
 
   // Persist every keystroke as a draft for the current problem so code
   // survives problem switches and page reloads.
@@ -121,26 +159,32 @@ function JudgePage() {
 
   useEffect(refreshBackend, []);
 
-  const selectProblem = (p: Problem) => {
-    setProblemId(p.id);
-    setCode(drafts[p.id] ?? p.starter);
-    setSubmission(null);
-    setTrace(null);
-    if (p.id === PLAYGROUND.id) {
-      setTraceInput((prev) => prev || "5");
-      return;
-    }
-    if (p.tests?.[0]) setTraceInput(p.tests[0].input);
-    else {
-      api
-        .problem(p.id)
-        .then((full) => full.tests?.[0] && setTraceInput(full.tests[0].input))
-        .catch(() => undefined);
-    }
-  };
+  const selectProblem = useCallback(
+    (p: Problem) => {
+      setProblemId(p.id);
+      setCode(drafts[p.id] ?? p.starter);
+      setSubmission(null);
+      setTrace(null);
+      setExpectedOutput("");
+      if (p.id === PLAYGROUND.id) {
+        // Custom mode starts from a blank stdin box the user owns.
+        setTraceInput("");
+        return;
+      }
+      if (p.tests?.[0]) setTraceInput(p.tests[0].input);
+      else {
+        setTraceInput("");
+        api
+          .problem(p.id)
+          .then((full) => full.tests?.[0] && setTraceInput(full.tests[0].input))
+          .catch(() => undefined);
+      }
+    },
+    [drafts],
+  );
 
-  const run = async () => {
-    if (!problem) return;
+  const run = useCallback(async () => {
+    if (!problem || running) return;
     setRunning(true);
     setSubmission(null);
     try {
@@ -170,9 +214,10 @@ function JudgePage() {
     } finally {
       setRunning(false);
     }
-  };
+  }, [problem, running, isPlayground, expectedOutput, traceInput, code, connected]);
 
-  const visualize = async () => {
+  const visualize = useCallback(async () => {
+    if (tracing) return;
     setTracing(true);
     try {
       const { result } = await engine.trace(code, traceInput, connected);
@@ -194,8 +239,114 @@ function JudgePage() {
     } finally {
       setTracing(false);
     }
-  };
+  }, [tracing, code, traceInput, connected]);
 
+  const copyCode = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+      toast.success("Code copied to clipboard");
+    } catch {
+      toast.error("Clipboard blocked by the browser");
+    }
+  }, [code]);
+
+  const resetCode = useCallback(() => {
+    updateCode(problem?.starter ?? "");
+    toast.message("Editor reset to starter code");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [problem, problemId]);
+
+  // ---- Global keyboard shortcuts ----------------------------------------
+  useEffect(() => {
+    const all = [PLAYGROUND, ...problems];
+    const move = (delta: number) => {
+      const i = all.findIndex((p) => p.id === problemId);
+      const next = all[Math.min(Math.max(i + delta, 0), all.length - 1)];
+      if (next && next.id !== problemId) selectProblem(next);
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        void run();
+        return;
+      }
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      switch (e.key) {
+        case "?":
+          e.preventDefault();
+          setShortcutsOpen((o) => !o);
+          break;
+        case "r":
+          e.preventDefault();
+          void run();
+          break;
+        case "R":
+          e.preventDefault();
+          resetCode();
+          break;
+        case "v":
+        case "V":
+          e.preventDefault();
+          void visualize();
+          break;
+        case "c":
+        case "C":
+          e.preventDefault();
+          void copyCode();
+          break;
+        case "e":
+        case "E": {
+          e.preventDefault();
+          const ta = document.querySelector<HTMLTextAreaElement>(".monaco-editor textarea");
+          ta?.focus();
+          break;
+        }
+        case "i":
+        case "I":
+          e.preventDefault();
+          inputRef.current?.focus();
+          break;
+        case "p":
+        case "P":
+          e.preventDefault();
+          selectProblem(PLAYGROUND);
+          break;
+        case "j":
+        case "ArrowDown":
+          e.preventDefault();
+          move(1);
+          break;
+        case "k":
+        case "ArrowUp":
+          e.preventDefault();
+          move(-1);
+          break;
+        default:
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [problems, problemId, selectProblem, run, visualize, copyCode, resetCode]);
+
+  const renderProblemButton = (p: Problem) => (
+    <li key={p.id}>
+      <button
+        type="button"
+        onClick={() => selectProblem(p)}
+        className={cn(
+          "flex w-full items-center gap-2 border-b px-3 py-2 text-left text-xs last:border-b-0",
+          p.id === problemId ? "bg-primary/12 font-semibold" : "bg-paper",
+        )}
+      >
+        <span className="truncate">{p.title}</span>
+      </button>
+    </li>
+  );
 
   return (
     <main className="min-h-screen bg-background">
@@ -220,10 +371,22 @@ function JudgePage() {
             <span className="chip hidden bg-paper font-mono sm:inline-flex">
               {connected ? "gdb mi" : "step tracer"}
             </span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-1.5"
+              onClick={() => setShortcutsOpen(true)}
+              title="Keyboard shortcuts (?)"
+            >
+              <Keyboard className="size-4" />
+              <kbd className="font-mono">?</kbd>
+            </Button>
             <BackendDialog connected={connected} onChange={refreshBackend} />
           </nav>
         </div>
       </header>
+
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
 
       <div className="mx-auto max-w-7xl space-y-4 px-4 py-6">
         <section className="text-center">
@@ -250,33 +413,47 @@ function JudgePage() {
           </div>
         )}
 
-
         <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
           {/* Problem list + statement */}
           <aside className="space-y-3">
             <div className="panel-raised overflow-hidden">
-              <div className="border-b bg-band px-3 py-2 font-display text-xs font-bold">
+              <div className="flex items-center gap-2 border-b bg-band px-3 py-2 font-display text-xs font-bold">
                 Problems
+                <kbd className="chip ml-auto bg-paper font-mono text-[9px] font-normal">
+                  J / K
+                </kbd>
               </div>
-              <ul>
-                {[PLAYGROUND, ...problems].map((p) => (
-                  <li key={p.id}>
+              <ul>{renderProblemButton(PLAYGROUND)}</ul>
+
+              {grouped.map(({ level, items }) => {
+                const open = openLevels[level] ?? true;
+                return (
+                  <div key={level} className="border-t">
                     <button
                       type="button"
-                      onClick={() => selectProblem(p)}
-                      className={cn(
-                        "flex w-full items-center gap-2 border-b px-3 py-2 text-left text-xs last:border-b-0",
-                        p.id === problemId ? "bg-primary/12 font-semibold" : "bg-paper",
-                      )}
+                      onClick={() =>
+                        setOpenLevels((prev) => ({ ...prev, [level]: !open }))
+                      }
+                      aria-expanded={open}
+                      className="flex w-full items-center gap-2 bg-band px-3 py-1.5 text-left"
                     >
-                      <span className="truncate">{p.title}</span>
-                      <span className="chip ml-auto bg-band text-[9px]">
-                        {p.difficulty}
+                      <ChevronDown
+                        className={cn(
+                          "size-3.5 transition-transform",
+                          !open && "-rotate-90",
+                        )}
+                      />
+                      <span className="font-display text-[11px] font-bold uppercase tracking-wide">
+                        {level}
+                      </span>
+                      <span className="chip ml-auto bg-paper text-[9px]">
+                        {items.length}
                       </span>
                     </button>
-                  </li>
-                ))}
-              </ul>
+                    {open && <ul className="border-t">{items.map(renderProblemButton)}</ul>}
+                  </div>
+                );
+              })}
             </div>
 
             {problem && (
@@ -286,6 +463,7 @@ function JudgePage() {
                   {problem.statement}
                 </p>
                 <div className="flex gap-1.5 font-mono">
+                  <span className="chip bg-band">{problem.difficulty}</span>
                   <span className="chip bg-band">{problem.time_limit_ms} ms</span>
                   <span className="chip bg-band">{problem.memory_mb} MB</span>
                 </div>
@@ -301,15 +479,17 @@ function JudgePage() {
               </label>
               <p className="text-[11px] text-muted-foreground">
                 {isPlayground
-                  ? "Fed to your program on Run and Visualize."
+                  ? "Type your own input — it is fed to your program on Run and Visualize."
                   : "Keep it small — tracing steps line by line and caps at 2000 steps."}
               </p>
               <textarea
                 id="trace-input"
+                ref={inputRef}
                 value={traceInput}
                 onChange={(e) => setTraceInput(e.target.value)}
                 rows={3}
                 spellCheck={false}
+                placeholder={isPlayground ? "your input here…" : undefined}
                 className="panel w-full resize-y p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
               />
               {isPlayground && (
@@ -318,7 +498,8 @@ function JudgePage() {
                     htmlFor="expected-output"
                     className="block pt-1 font-display text-xs font-bold"
                   >
-                    Expected output <span className="font-normal text-muted-foreground">(optional)</span>
+                    Expected output{" "}
+                    <span className="font-normal text-muted-foreground">(optional)</span>
                   </label>
                   <textarea
                     id="expected-output"
@@ -331,6 +512,23 @@ function JudgePage() {
                   />
                 </>
               )}
+
+              {/* What the program actually printed on the last run */}
+              <div className="pt-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-display text-xs font-bold">
+                    {submission?.verdict === "CE" ? "Compiler output" : "Program output"}
+                  </span>
+                  {running && <Loader2 className="size-3 animate-spin" />}
+                </div>
+                <pre className="panel mt-1 max-h-40 min-h-10 overflow-auto p-2 font-mono text-xs whitespace-pre-wrap">
+                  {programOutput?.length
+                    ? programOutput
+                    : programOutput === ""
+                      ? "(no output)"
+                      : "Run your code to see its output here."}
+                </pre>
+              </div>
             </div>
           </aside>
 
@@ -344,16 +542,33 @@ function JudgePage() {
                     size="sm"
                     variant="ghost"
                     className="gap-1.5"
-                    title="Reset to starter code"
-                    onClick={() => {
-                      updateCode(problem?.starter ?? "");
-                      toast.message("Editor reset to starter code");
-                    }}
+                    title="Copy code (C)"
+                    onClick={copyCode}
+                  >
+                    {copied ? (
+                      <Check className="size-4" />
+                    ) : (
+                      <Copy className="size-4" />
+                    )}
+                    {copied ? "Copied" : "Copy"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="gap-1.5"
+                    title="Reset to starter code (Shift+R)"
+                    onClick={resetCode}
                   >
                     <Eraser className="size-4" />
                     Reset
                   </Button>
-                  <Button size="sm" onClick={run} disabled={running} className="gap-1.5">
+                  <Button
+                    size="sm"
+                    onClick={run}
+                    disabled={running}
+                    className="gap-1.5"
+                    title="Run (R or Ctrl+Enter)"
+                  >
                     {running ? (
                       <Loader2 className="size-4 animate-spin" />
                     ) : (
@@ -367,6 +582,7 @@ function JudgePage() {
                     onClick={visualize}
                     disabled={tracing}
                     className="gap-1.5"
+                    title="Visualize (V)"
                   >
                     {tracing ? (
                       <Loader2 className="size-4 animate-spin" />
@@ -405,9 +621,9 @@ function JudgePage() {
                 <p className="text-xs text-muted-foreground">
                   Hit <strong>Run</strong> to judge against every test case, or{" "}
                   <strong>Visualize</strong> to step through execution
-                  {connected ? " under GDB." : " with the trace player."}
+                  {connected ? " under GDB." : " with the trace player."} Press{" "}
+                  <kbd className="chip bg-band font-mono">?</kbd> for shortcuts.
                 </p>
-
               )}
             </div>
           </section>

@@ -13,7 +13,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CallStackPanel, DataStructuresPanel, VariablesPanel } from "./TracePanels";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { isTypingTarget } from "@/lib/shortcuts";
 import type { TraceResponse } from "@/lib/cp-types";
+
 
 const SPEEDS = [0.5, 1, 2, 4];
 const TABS = ["Variables", "Call Stack", "Data Structures"] as const;
@@ -60,16 +62,59 @@ export function TracePlayer({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowRight") setIndex((i) => Math.min(i + 1, total - 1));
-      if (e.key === "ArrowLeft") setIndex((i) => Math.max(i - 1, 0));
-      if (e.key === " ") {
-        e.preventDefault();
-        setPlaying((p) => !p);
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      switch (e.key) {
+        case "ArrowRight":
+          e.preventDefault();
+          setIndex((i) => Math.min(i + 1, total - 1));
+          break;
+        case "ArrowLeft":
+          e.preventDefault();
+          setIndex((i) => Math.max(i - 1, 0));
+          break;
+        case " ":
+          e.preventDefault();
+          setPlaying((p) => !p);
+          break;
+        case "Home":
+          e.preventDefault();
+          setIndex(0);
+          break;
+        case "End":
+          e.preventDefault();
+          setIndex(total - 1);
+          break;
+        case "0":
+          setIndex(0);
+          setPlaying(false);
+          break;
+        case "+":
+        case "=":
+          setSpeed((s) => SPEEDS[Math.min(SPEEDS.indexOf(s) + 1, SPEEDS.length - 1)] ?? s);
+          break;
+        case "-":
+          setSpeed((s) => SPEEDS[Math.max(SPEEDS.indexOf(s) - 1, 0)] ?? s);
+          break;
+        case "1":
+          setTab("Variables");
+          break;
+        case "2":
+          setTab("Call Stack");
+          break;
+        case "3":
+          setTab("Data Structures");
+          break;
+        case "Escape":
+          onClose();
+          break;
+        default:
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [total]);
+  }, [total, onClose]);
+
 
   if (!total) {
     return (
