@@ -378,7 +378,7 @@ function JudgePage() {
                 </div>
               </div>
               <div className="h-[26rem]">
-                <CodeEditor value={code} onChange={setCode} />
+                <CodeEditor value={code} onChange={updateCode} />
               </div>
             </div>
 
