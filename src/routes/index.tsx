@@ -1,10 +1,11 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   Bug,
   Check,
   ChevronDown,
   Copy,
   Eraser,
+  FilePlus2,
   Keyboard,
   Loader2,
   Play,
@@ -21,6 +22,11 @@ import { VerdictPanel } from "@/components/cp/VerdictPanel";
 import { Button } from "@/components/ui/button";
 import { api, engine, getBackendUrl } from "@/lib/cp-api";
 import { BUILTIN_PROBLEMS } from "@/lib/problems-data";
+import {
+  CUSTOM_PROBLEMS_EVENT,
+  isCustomProblem,
+  loadCustomProblems,
+} from "@/lib/custom-problems";
 import { isTypingTarget } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import type { Problem, SubmissionResponse, TraceResponse } from "@/lib/cp-types";
@@ -80,7 +86,8 @@ function loadDrafts(): Record<string, string> {
 }
 
 function JudgePage() {
-  const [problems, setProblems] = useState<Problem[]>(BUILTIN_PROBLEMS);
+  const [baseProblems, setProblems] = useState<Problem[]>(BUILTIN_PROBLEMS);
+  const [customProblems, setCustomProblems] = useState<Problem[]>([]);
   const [problemId, setProblemId] = useState(BUILTIN_PROBLEMS[0]!.id);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
   const [code, setCode] = useState(() => loadDrafts()[BUILTIN_PROBLEMS[0]!.id] ?? BUILTIN_PROBLEMS[0]!.starter);
@@ -102,6 +109,23 @@ function JudgePage() {
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const isPlayground = problemId === PLAYGROUND.id;
+
+  // User-authored problems (localStorage) live alongside the built-in ones.
+  useEffect(() => {
+    const sync = () => setCustomProblems(loadCustomProblems());
+    sync();
+    window.addEventListener(CUSTOM_PROBLEMS_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(CUSTOM_PROBLEMS_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const problems = useMemo(
+    () => [...baseProblems, ...customProblems],
+    [baseProblems, customProblems],
+  );
 
   const problem = useMemo(
     () => (isPlayground ? PLAYGROUND : (problems.find((p) => p.id === problemId) ?? problems[0])),
@@ -206,7 +230,10 @@ function JudgePage() {
         }
         setSubmission(result);
       } else {
-        const { result } = await engine.submit(code, problem, connected);
+        // Custom problems only exist in the browser, so never send them to
+        // the backend (it judges built-in ids only).
+        const useBackend = connected && !isCustomProblem(problem.id);
+        const { result } = await engine.submit(code, problem, useBackend);
         setSubmission(result);
       }
     } catch (err) {
@@ -344,6 +371,9 @@ function JudgePage() {
         )}
       >
         <span className="truncate">{p.title}</span>
+        {isCustomProblem(p.id) && (
+          <span className="chip ml-auto shrink-0 bg-band text-[9px]">mine</span>
+        )}
       </button>
     </li>
   );
@@ -380,6 +410,12 @@ function JudgePage() {
             >
               <Keyboard className="size-4" />
               <kbd className="font-mono">?</kbd>
+            </Button>
+            <Button asChild size="sm" variant="outline" className="gap-1.5">
+              <Link to="/problems">
+                <FilePlus2 className="size-4" />
+                New problem
+              </Link>
             </Button>
             <BackendDialog connected={connected} onChange={refreshBackend} />
           </nav>
