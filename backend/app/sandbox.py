@@ -15,7 +15,52 @@ IMAGE = os.environ.get("CPJUDGE_IMAGE", "cpjudge-runner")
 COMPILE_TIMEOUT = int(os.environ.get("CPJUDGE_COMPILE_TIMEOUT", "10"))
 MAX_OUTPUT_BYTES = 256 * 1024
 
+# "docker" (default, production) or "local". Local mode runs g++/gdb directly on
+# the host with rlimits instead of a container; it exists only for environments
+# where the Docker daemon is unavailable (CI sandboxes, some dev machines).
+MODE = os.environ.get("CPJUDGE_SANDBOX", "docker")
+LOCAL_PYTHON = os.environ.get("CPJUDGE_PYTHON", "python3")
+TRACE_RUNNER = os.environ.get(
+    "CPJUDGE_TRACE_RUNNER",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runner", "trace_runner.py"),
+)
+
 COMPILE_FLAGS = ["-std=c++17", "-g", "-O0", "-fno-omit-frame-pointer"]
+
+
+def _rlimits(memory_mb: int):
+    def _apply():
+        import resource
+
+        soft = memory_mb * 1024 * 1024
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (soft, soft))
+        except (ValueError, OSError):
+            pass
+        try:
+            resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
+        except (ValueError, OSError):
+            pass
+        try:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024, 64 * 1024 * 1024))
+        except (ValueError, OSError):
+            pass
+
+    return _apply
+
+
+def _local(workdir: str, args: list[str], memory_mb: int, timeout: int,
+           stdin_data: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        args,
+        cwd=workdir,
+        input=(stdin_data or "").encode(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+        preexec_fn=_rlimits(memory_mb),
+    )
+
 
 
 class SandboxError(RuntimeError):
@@ -91,17 +136,25 @@ class Workspace:
 def compile_cpp(ws: Workspace) -> tuple[bool, str]:
     """Returns (ok, compiler_stderr)."""
     try:
-        proc = _docker(
-            ws.dir,
-            ["timeout", str(COMPILE_TIMEOUT), "g++", *COMPILE_FLAGS, "main.cpp", "-o", "prog"],
-            memory="512m",
-            cpus="1",
-            timeout=COMPILE_TIMEOUT + 10,
-        )
+        if MODE == "local":
+            proc = _local(
+                ws.dir,
+                ["g++", *COMPILE_FLAGS, "main.cpp", "-o", "prog"],
+                memory_mb=2048,
+                timeout=COMPILE_TIMEOUT,
+            )
+        else:
+            proc = _docker(
+                ws.dir,
+                ["timeout", str(COMPILE_TIMEOUT), "g++", *COMPILE_FLAGS, "main.cpp", "-o", "prog"],
+                memory="512m",
+                cpus="1",
+                timeout=COMPILE_TIMEOUT + 10,
+            )
     except subprocess.TimeoutExpired:
         return False, "Compilation timed out."
-    except FileNotFoundError as exc:  # docker missing
-        raise SandboxError("Docker is not available on this host") from exc
+    except FileNotFoundError as exc:  # docker / g++ missing
+        raise SandboxError("Compiler sandbox is not available on this host") from exc
 
     stderr, _ = _clip(proc.stderr)
     return proc.returncode == 0, stderr
@@ -111,14 +164,23 @@ def run_binary(ws: Workspace, stdin_data: str, time_limit_s: float,
                memory_mb: int) -> RunResult:
     hard = max(1, int(time_limit_s) + 1)
     try:
-        proc = _docker(
-            ws.dir,
-            ["timeout", "-s", "KILL", str(time_limit_s), "./prog"],
-            memory=f"{memory_mb}m",
-            cpus="1",
-            timeout=hard + 10,
-            stdin_data=stdin_data,
-        )
+        if MODE == "local":
+            proc = _local(
+                ws.dir,
+                ["./prog"],
+                memory_mb=memory_mb,
+                timeout=max(1.0, time_limit_s),
+                stdin_data=stdin_data,
+            )
+        else:
+            proc = _docker(
+                ws.dir,
+                ["timeout", "-s", "KILL", str(time_limit_s), "./prog"],
+                memory=f"{memory_mb}m",
+                cpus="1",
+                timeout=hard + 10,
+                stdin_data=stdin_data,
+            )
     except subprocess.TimeoutExpired:
         return RunResult(-1, "", "", True, False)
 
@@ -133,17 +195,27 @@ def trace_binary(ws: Workspace, stdin_data: str, max_steps: int,
                  memory_mb: int = 512, timeout_s: int = 45) -> dict:
     ws.write("input.txt", stdin_data)
     try:
-        proc = _docker(
-            ws.dir,
-            ["timeout", "-s", "KILL", str(timeout_s), "python3", "/opt/trace_runner.py",
-             "/work/prog", "/work/input.txt", str(max_steps)],
-            memory=f"{memory_mb}m",
-            cpus="1",
-            timeout=timeout_s + 15,
-        )
+        if MODE == "local":
+            proc = _local(
+                ws.dir,
+                [LOCAL_PYTHON, TRACE_RUNNER, os.path.join(ws.dir, "prog"),
+                 os.path.join(ws.dir, "input.txt"), str(max_steps)],
+                memory_mb=4096,
+                timeout=timeout_s,
+            )
+        else:
+            proc = _docker(
+                ws.dir,
+                ["timeout", "-s", "KILL", str(timeout_s), "python3", "/opt/trace_runner.py",
+                 "/work/prog", "/work/input.txt", str(max_steps)],
+                memory=f"{memory_mb}m",
+                cpus="1",
+                timeout=timeout_s + 15,
+            )
     except subprocess.TimeoutExpired:
         return {"steps": [], "truncated": True, "stdout": "",
                 "error": "Tracing timed out."}
+
 
     raw, _ = _clip(proc.stdout)
     try:
