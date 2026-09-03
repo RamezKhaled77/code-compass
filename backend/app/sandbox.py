@@ -15,7 +15,52 @@ IMAGE = os.environ.get("CPJUDGE_IMAGE", "cpjudge-runner")
 COMPILE_TIMEOUT = int(os.environ.get("CPJUDGE_COMPILE_TIMEOUT", "10"))
 MAX_OUTPUT_BYTES = 256 * 1024
 
+# "docker" (default, production) or "local". Local mode runs g++/gdb directly on
+# the host with rlimits instead of a container; it exists only for environments
+# where the Docker daemon is unavailable (CI sandboxes, some dev machines).
+MODE = os.environ.get("CPJUDGE_SANDBOX", "docker")
+LOCAL_PYTHON = os.environ.get("CPJUDGE_PYTHON", "python3")
+TRACE_RUNNER = os.environ.get(
+    "CPJUDGE_TRACE_RUNNER",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runner", "trace_runner.py"),
+)
+
 COMPILE_FLAGS = ["-std=c++17", "-g", "-O0", "-fno-omit-frame-pointer"]
+
+
+def _rlimits(memory_mb: int):
+    def _apply():
+        import resource
+
+        soft = memory_mb * 1024 * 1024
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (soft, soft))
+        except (ValueError, OSError):
+            pass
+        try:
+            resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
+        except (ValueError, OSError):
+            pass
+        try:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024, 64 * 1024 * 1024))
+        except (ValueError, OSError):
+            pass
+
+    return _apply
+
+
+def _local(workdir: str, args: list[str], memory_mb: int, timeout: int,
+           stdin_data: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        args,
+        cwd=workdir,
+        input=(stdin_data or "").encode(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+        preexec_fn=_rlimits(memory_mb),
+    )
+
 
 
 class SandboxError(RuntimeError):
