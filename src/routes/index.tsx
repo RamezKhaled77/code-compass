@@ -94,7 +94,9 @@ function JudgePage() {
   const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0]!.tests?.[0]?.input ?? "");
   const [expectedOutput, setExpectedOutput] = useState("");
   const [submission, setSubmission] = useState<SubmissionResponse | null>(null);
+  const [submissionEngine, setSubmissionEngine] = useState<EngineKind>("browser");
   const [trace, setTrace] = useState<TraceResponse | null>(null);
+  const [traceEngine, setTraceEngine] = useState<EngineKind>("browser");
   const [tracedSource, setTracedSource] = useState("");
   const [running, setRunning] = useState(false);
   const [tracing, setTracing] = useState(false);
