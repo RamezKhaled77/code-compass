@@ -25,6 +25,10 @@ class Tracer:
         self.binary = binary
         self.input_path = input_path
         self.max_steps = max_steps
+        # gdb inherits our stdout, so the inferior's output is redirected to a
+        # file and read back once the program has finished.
+        self.stdout_path = os.path.join(os.path.dirname(os.path.abspath(input_path)),
+                                        "trace_stdout.txt")
         self.gdb = GdbController(
             command=["gdb", "--nx", "--quiet", "--interpreter=mi3"]
         )
@@ -43,9 +47,14 @@ class Tracer:
         self.cmd("-gdb-set print elements 64")
         self.cmd("-gdb-set print repeats 0")
         self.cmd("-file-exec-and-symbols %s" % self.binary)
-        self.cmd("-exec-arguments")
         self.cmd("-break-insert main")
-        self.cmd("-exec-run < %s" % self.input_path, timeout=20)
+        # MI's -exec-run does not accept shell redirection; the console `run`
+        # command does, and it is the only portable way to feed stdin.
+        self.cmd(
+            '-interpreter-exec console "run < %s > %s"'
+            % (self.input_path, self.stdout_path),
+            timeout=25,
+        )
 
     # ---- state extraction -------------------------------------------------
     def frames(self):
@@ -63,6 +72,7 @@ class Tracer:
                     }
                 )
         return out
+
 
     def locals_and_arrays(self):
         locs, arrays = [], []
