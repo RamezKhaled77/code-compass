@@ -7,6 +7,7 @@ compiled binary line by line and dumping a JSON trace to stdout.
 Usage: python3 trace_runner.py /work/prog /work/input.txt <max_steps>
 """
 import json
+import os
 import re
 import sys
 
