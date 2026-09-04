@@ -16,6 +16,7 @@ import { toast } from "sonner";
 
 import { BackendDialog } from "@/components/cp/BackendDialog";
 import { CodeEditor } from "@/components/cp/CodeEditor";
+import { EngineBadge, type EngineKind } from "@/components/cp/EngineBadge";
 import { ShortcutsDialog } from "@/components/cp/ShortcutsDialog";
 import { TracePlayer } from "@/components/cp/TracePlayer";
 import { VerdictPanel } from "@/components/cp/VerdictPanel";
