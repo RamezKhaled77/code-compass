@@ -220,7 +220,7 @@ function JudgePage() {
           ...PLAYGROUND,
           tests: [{ input: traceInput, expected }],
         };
-        const { result } = await engine.submit(code, synthetic, false);
+        const { result, engine: used } = await engine.submit(code, synthetic, false);
         // No expected output given → the goal is "does it run", so WA becomes AC.
         if (!expected.trim()) {
           for (const r of result.results) {
@@ -229,44 +229,66 @@ function JudgePage() {
           if (result.verdict === "WA") result.verdict = "AC";
         }
         setSubmission(result);
+        setSubmissionEngine(used);
       } else {
         // Custom problems only exist in the browser, so never send them to
         // the backend (it judges built-in ids only).
         const useBackend = connected && !isCustomProblem(problem.id);
-        const { result } = await engine.submit(code, problem, useBackend);
+        const { result, engine: used } = await engine.submit(code, problem, useBackend);
         setSubmission(result);
+        setSubmissionEngine(used);
       }
     } catch (err) {
-      toast.error((err as Error).message);
+      handleEngineFailure(err);
     } finally {
       setRunning(false);
     }
   }, [problem, running, isPlayground, expectedOutput, traceInput, code, connected]);
 
+  /** Never silently degrade: surface the failure and mark the backend down. */
+  const handleEngineFailure = useCallback(
+    (err: unknown) => {
+      const message = (err as Error).message;
+      if (connected) {
+        setConnected(false);
+        toast.error("Real backend unreachable — nothing was run", {
+          description: `${message}. Reconnect it under Backend, or re-run to use the approximate browser engine.`,
+          duration: 9000,
+        });
+      } else {
+        toast.error(message);
+      }
+    },
+    [connected],
+  );
+
   const visualize = useCallback(async () => {
     if (tracing) return;
     setTracing(true);
     try {
-      const { result } = await engine.trace(code, traceInput, connected);
+      const { result, engine: used } = await engine.trace(code, traceInput, connected);
       if (result.verdict === "CE") {
         setSubmission({
           verdict: "CE",
           compiler_output: result.compiler_output ?? "",
           results: [],
         });
+        setSubmissionEngine(used);
         setTrace(null);
         toast.error("Compile error — see the verdict panel");
       } else {
         setTracedSource(code);
         setTrace(result);
+        setTraceEngine(used);
         if (result.error) toast.warning(result.error);
       }
     } catch (err) {
-      toast.error((err as Error).message);
+      handleEngineFailure(err);
     } finally {
       setTracing(false);
     }
-  }, [tracing, code, traceInput, connected]);
+  }, [tracing, code, traceInput, connected, handleEngineFailure]);
+
 
   const copyCode = useCallback(async () => {
     try {
