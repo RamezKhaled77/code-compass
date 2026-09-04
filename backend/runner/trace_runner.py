@@ -34,6 +34,7 @@ class Tracer:
             command=["gdb", "--nx", "--quiet", "--interpreter=mi3"]
         )
         self.stdout_chunks = []
+        self.exited = False
 
     def cmd(self, command, timeout=10):
         try:
@@ -145,12 +146,11 @@ class Tracer:
         self.setup()
         steps = []
         truncated = False
-        exited = False
 
         for i in range(self.max_steps):
             frames = self.frames()
             if not frames:
-                exited = True
+                self.exited = True
                 break
             top = frames[0]
             if top["line"] is None:
@@ -177,9 +177,17 @@ class Tracer:
             for r in responses:
                 if r.get("type") == "output" and isinstance(r.get("payload"), str):
                     self.stdout_chunks.append(r["payload"])
-                if r.get("type") == "notify" and r.get("message") == "thread-group-exited":
-                    exited = True
-            if exited:
+                if r.get("type") == "notify" and r.get("message") in (
+                    "thread-group-exited",
+                    "exited-normally",
+                ):
+                    self.exited = True
+                if r.get("type") == "notify" and r.get("message") == "stopped" and (
+                    isinstance(r.get("payload"), dict)
+                    and str(r["payload"].get("reason", "")).startswith("exited")
+                ):
+                    self.exited = True
+            if self.exited:
                 break
         else:
             truncated = True
