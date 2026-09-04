@@ -58,7 +58,7 @@ class Tracer:
         )
 
     # ---- state extraction -------------------------------------------------
-    def frames(self):
+    def frames(self, retries=1):
         out = []
         for r in payloads(self.cmd("-stack-list-frames")):
             stack = (r.get("payload") or {}).get("stack")
@@ -72,6 +72,10 @@ class Tracer:
                         "file": f.get("file"),
                     }
                 )
+        # gdb/MI answers can lag behind by one exchange; retry before deciding
+        # the inferior is gone.
+        if not out and retries > 0 and not self.exited:
+            return self.frames(retries - 1)
         return out
 
 
