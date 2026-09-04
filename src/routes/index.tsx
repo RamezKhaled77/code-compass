@@ -660,15 +660,24 @@ function JudgePage() {
             </div>
 
             {trace && (
-              <TracePlayer
-                trace={trace}
-                source={tracedSource}
-                onClose={() => setTrace(null)}
-              />
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-display font-bold">Trace source</span>
+                  <EngineBadge engine={traceEngine} />
+                </div>
+                <TracePlayer
+                  trace={trace}
+                  source={tracedSource}
+                  onClose={() => setTrace(null)}
+                />
+              </div>
             )}
 
             <div className="panel-raised space-y-3 p-3">
-              <h2 className="font-display text-sm font-bold">Verdict</h2>
+              <h2 className="flex flex-wrap items-center gap-2 font-display text-sm font-bold">
+                Verdict
+                {!running && submission && <EngineBadge engine={submissionEngine} />}
+              </h2>
               {running && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <Loader2 className="size-4 animate-spin" />{" "}
