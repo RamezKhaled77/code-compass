@@ -7,6 +7,7 @@ compiled binary line by line and dumping a JSON trace to stdout.
 Usage: python3 trace_runner.py /work/prog /work/input.txt <max_steps>
 """
 import json
+import os
 import re
 import sys
 
@@ -25,10 +26,15 @@ class Tracer:
         self.binary = binary
         self.input_path = input_path
         self.max_steps = max_steps
+        # gdb inherits our stdout, so the inferior's output is redirected to a
+        # file and read back once the program has finished.
+        self.stdout_path = os.path.join(os.path.dirname(os.path.abspath(input_path)),
+                                        "trace_stdout.txt")
         self.gdb = GdbController(
             command=["gdb", "--nx", "--quiet", "--interpreter=mi3"]
         )
         self.stdout_chunks = []
+        self.exited = False
 
     def cmd(self, command, timeout=10):
         try:
@@ -43,12 +49,17 @@ class Tracer:
         self.cmd("-gdb-set print elements 64")
         self.cmd("-gdb-set print repeats 0")
         self.cmd("-file-exec-and-symbols %s" % self.binary)
-        self.cmd("-exec-arguments")
         self.cmd("-break-insert main")
-        self.cmd("-exec-run < %s" % self.input_path, timeout=20)
+        # MI's -exec-run does not accept shell redirection; the console `run`
+        # command does, and it is the only portable way to feed stdin.
+        self.cmd(
+            '-interpreter-exec console "run < %s > %s"'
+            % (self.input_path, self.stdout_path),
+            timeout=25,
+        )
 
     # ---- state extraction -------------------------------------------------
-    def frames(self):
+    def frames(self, retries=1):
         out = []
         for r in payloads(self.cmd("-stack-list-frames")):
             stack = (r.get("payload") or {}).get("stack")
@@ -62,7 +73,12 @@ class Tracer:
                         "file": f.get("file"),
                     }
                 )
+        # gdb/MI answers can lag behind by one exchange; retry before deciding
+        # the inferior is gone.
+        if not out and retries > 0 and not self.exited:
+            return self.frames(retries - 1)
         return out
+
 
     def locals_and_arrays(self):
         locs, arrays = [], []
@@ -130,12 +146,11 @@ class Tracer:
         self.setup()
         steps = []
         truncated = False
-        exited = False
 
         for i in range(self.max_steps):
             frames = self.frames()
             if not frames:
-                exited = True
+                self.exited = True
                 break
             top = frames[0]
             if top["line"] is None:
@@ -162,25 +177,40 @@ class Tracer:
             for r in responses:
                 if r.get("type") == "output" and isinstance(r.get("payload"), str):
                     self.stdout_chunks.append(r["payload"])
-                if r.get("type") == "notify" and r.get("message") == "thread-group-exited":
-                    exited = True
-            if exited:
+                if r.get("type") == "notify" and r.get("message") in (
+                    "thread-group-exited",
+                    "exited-normally",
+                ):
+                    self.exited = True
+                if r.get("type") == "notify" and r.get("message") == "stopped" and (
+                    isinstance(r.get("payload"), dict)
+                    and str(r["payload"].get("reason", "")).startswith("exited")
+                ):
+                    self.exited = True
+            if self.exited:
                 break
         else:
             truncated = True
 
-        # Let the program finish so we capture the remaining stdout.
+        # Let the program finish so its full stdout lands in the redirect file.
         self.cmd("-exec-continue", timeout=15)
         try:
             self.gdb.exit()
         except Exception:
             pass
 
+        try:
+            with open(self.stdout_path) as fh:
+                program_stdout = fh.read()
+        except OSError:
+            program_stdout = "".join(self.stdout_chunks)
+
         return {
             "steps": steps,
             "truncated": truncated,
-            "stdout": "".join(self.stdout_chunks),
+            "stdout": program_stdout,
         }
+
 
 
 def main():

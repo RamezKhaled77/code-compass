@@ -16,6 +16,7 @@ import { toast } from "sonner";
 
 import { BackendDialog } from "@/components/cp/BackendDialog";
 import { CodeEditor } from "@/components/cp/CodeEditor";
+import { EngineBadge, type EngineKind } from "@/components/cp/EngineBadge";
 import { ShortcutsDialog } from "@/components/cp/ShortcutsDialog";
 import { TracePlayer } from "@/components/cp/TracePlayer";
 import { VerdictPanel } from "@/components/cp/VerdictPanel";
@@ -94,7 +95,9 @@ function JudgePage() {
   const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0]!.tests?.[0]?.input ?? "");
   const [expectedOutput, setExpectedOutput] = useState("");
   const [submission, setSubmission] = useState<SubmissionResponse | null>(null);
+  const [submissionEngine, setSubmissionEngine] = useState<EngineKind>("browser");
   const [trace, setTrace] = useState<TraceResponse | null>(null);
+  const [traceEngine, setTraceEngine] = useState<EngineKind>("browser");
   const [tracedSource, setTracedSource] = useState("");
   const [running, setRunning] = useState(false);
   const [tracing, setTracing] = useState(false);
@@ -220,7 +223,7 @@ function JudgePage() {
           ...PLAYGROUND,
           tests: [{ input: traceInput, expected }],
         };
-        const { result } = await engine.submit(code, synthetic, false);
+        const { result, engine: used } = await engine.submit(code, synthetic, false);
         // No expected output given → the goal is "does it run", so WA becomes AC.
         if (!expected.trim()) {
           for (const r of result.results) {
@@ -229,44 +232,66 @@ function JudgePage() {
           if (result.verdict === "WA") result.verdict = "AC";
         }
         setSubmission(result);
+        setSubmissionEngine(used);
       } else {
         // Custom problems only exist in the browser, so never send them to
         // the backend (it judges built-in ids only).
         const useBackend = connected && !isCustomProblem(problem.id);
-        const { result } = await engine.submit(code, problem, useBackend);
+        const { result, engine: used } = await engine.submit(code, problem, useBackend);
         setSubmission(result);
+        setSubmissionEngine(used);
       }
     } catch (err) {
-      toast.error((err as Error).message);
+      handleEngineFailure(err);
     } finally {
       setRunning(false);
     }
   }, [problem, running, isPlayground, expectedOutput, traceInput, code, connected]);
 
+  /** Never silently degrade: surface the failure and mark the backend down. */
+  const handleEngineFailure = useCallback(
+    (err: unknown) => {
+      const message = (err as Error).message;
+      if (connected) {
+        setConnected(false);
+        toast.error("Real backend unreachable — nothing was run", {
+          description: `${message}. Reconnect it under Backend, or re-run to use the approximate browser engine.`,
+          duration: 9000,
+        });
+      } else {
+        toast.error(message);
+      }
+    },
+    [connected],
+  );
+
   const visualize = useCallback(async () => {
     if (tracing) return;
     setTracing(true);
     try {
-      const { result } = await engine.trace(code, traceInput, connected);
+      const { result, engine: used } = await engine.trace(code, traceInput, connected);
       if (result.verdict === "CE") {
         setSubmission({
           verdict: "CE",
           compiler_output: result.compiler_output ?? "",
           results: [],
         });
+        setSubmissionEngine(used);
         setTrace(null);
         toast.error("Compile error — see the verdict panel");
       } else {
         setTracedSource(code);
         setTrace(result);
+        setTraceEngine(used);
         if (result.error) toast.warning(result.error);
       }
     } catch (err) {
-      toast.error((err as Error).message);
+      handleEngineFailure(err);
     } finally {
       setTracing(false);
     }
-  }, [tracing, code, traceInput, connected]);
+  }, [tracing, code, traceInput, connected, handleEngineFailure]);
+
 
   const copyCode = useCallback(async () => {
     try {
@@ -635,15 +660,24 @@ function JudgePage() {
             </div>
 
             {trace && (
-              <TracePlayer
-                trace={trace}
-                source={tracedSource}
-                onClose={() => setTrace(null)}
-              />
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-display font-bold">Trace source</span>
+                  <EngineBadge engine={traceEngine} />
+                </div>
+                <TracePlayer
+                  trace={trace}
+                  source={tracedSource}
+                  onClose={() => setTrace(null)}
+                />
+              </div>
             )}
 
             <div className="panel-raised space-y-3 p-3">
-              <h2 className="font-display text-sm font-bold">Verdict</h2>
+              <h2 className="flex flex-wrap items-center gap-2 font-display text-sm font-bold">
+                Verdict
+                {!running && submission && <EngineBadge engine={submissionEngine} />}
+              </h2>
               {running && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <Loader2 className="size-4 animate-spin" />{" "}
