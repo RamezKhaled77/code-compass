@@ -179,18 +179,25 @@ class Tracer:
         else:
             truncated = True
 
-        # Let the program finish so we capture the remaining stdout.
+        # Let the program finish so its full stdout lands in the redirect file.
         self.cmd("-exec-continue", timeout=15)
         try:
             self.gdb.exit()
         except Exception:
             pass
 
+        try:
+            with open(self.stdout_path) as fh:
+                program_stdout = fh.read()
+        except OSError:
+            program_stdout = "".join(self.stdout_chunks)
+
         return {
             "steps": steps,
             "truncated": truncated,
-            "stdout": "".join(self.stdout_chunks),
+            "stdout": program_stdout,
         }
+
 
 
 def main():
