@@ -164,10 +164,12 @@ class Tracer:
                 self.exited = True
                 break
             top = frames[0]
-            if top["line"] is None:
-                # no debug info here (libc etc.) -> finish out of the frame
+            if top["line"] is None or not self.is_user_frame(top):
+                # library / no-debug-info frame (STL headers, libc): step out
+                # instead of burning trace steps inside <vector> internals.
                 self.cmd("-exec-finish", timeout=15)
                 continue
+
 
             self.current_function = top["function"]
             locs, arrays = self.locals_and_arrays()
