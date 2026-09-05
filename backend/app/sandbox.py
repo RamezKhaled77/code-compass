@@ -192,7 +192,8 @@ def run_binary(ws: Workspace, stdin_data: str, time_limit_s: float,
 
 
 def trace_binary(ws: Workspace, stdin_data: str, max_steps: int,
-                 memory_mb: int = 512, timeout_s: int = 45) -> dict:
+                 memory_mb: int = 512,
+                 timeout_s: int = int(os.environ.get("CPJUDGE_TRACE_TIMEOUT", "120"))) -> dict:
     ws.write("input.txt", stdin_data)
     try:
         if MODE == "local":
