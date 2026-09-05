@@ -165,6 +165,7 @@ class Tracer:
                 self.cmd("-exec-finish", timeout=15)
                 continue
 
+            self.current_function = top["function"]
             locs, arrays = self.locals_and_arrays()
             steps.append(
                 {
