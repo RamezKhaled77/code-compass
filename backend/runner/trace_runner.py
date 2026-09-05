@@ -35,6 +35,9 @@ class Tracer:
         )
         self.stdout_chunks = []
         self.exited = False
+        self._type_cache = {}
+        self.current_function = ""
+
 
     def cmd(self, command, timeout=10):
         try:
