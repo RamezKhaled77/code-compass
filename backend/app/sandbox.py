@@ -12,7 +12,7 @@ import tempfile
 from dataclasses import dataclass
 
 IMAGE = os.environ.get("CPJUDGE_IMAGE", "cpjudge-runner")
-COMPILE_TIMEOUT = int(os.environ.get("CPJUDGE_COMPILE_TIMEOUT", "10"))
+COMPILE_TIMEOUT = int(os.environ.get("CPJUDGE_COMPILE_TIMEOUT", "30"))
 MAX_OUTPUT_BYTES = 256 * 1024
 
 # "docker" (default, production) or "local". Local mode runs g++/gdb directly on
