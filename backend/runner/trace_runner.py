@@ -102,16 +102,20 @@ class Tracer:
         return locs, arrays
 
     def type_of(self, name):
-        for r in payloads(self.cmd('-data-evaluate-expression "sizeof(%s)"' % name)):
-            pass
-        for r in payloads(self.cmd("-symbol-info-variables")):
-            pass
-        # `whatis` via console is the most reliable across gdb versions.
-        for r in payloads(self.cmd("-interpreter-exec console \"whatis %s\"" % name)):
+        """`whatis` via console, cached per (function, name) — one gdb round
+        trip per distinct variable instead of three on every single step."""
+        key = (self.current_function, name)
+        if key in self._type_cache:
+            return self._type_cache[key]
+        vtype = ""
+        for r in payloads(self.cmd('-interpreter-exec console "whatis %s"' % name)):
             p = r.get("payload")
             if isinstance(p, str) and p.strip().startswith("type ="):
-                return p.strip().replace("type = ", "").strip()
-        return ""
+                vtype = p.strip().replace("type = ", "").strip()
+                break
+        self._type_cache[key] = vtype
+        return vtype
+
 
     @staticmethod
     def parse_container(value):
