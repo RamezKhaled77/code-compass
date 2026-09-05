@@ -152,6 +152,12 @@ class Tracer:
             cleaned.append(re.sub(r"^\[\d+\]\s*=\s*", "", p))
         return cleaned
 
+    @staticmethod
+    def is_user_frame(frame):
+        """Only the submitted file is interesting; everything else is STL."""
+        f = frame.get("file") or ""
+        return os.path.basename(f) == USER_SOURCE
+
     # ---- main loop --------------------------------------------------------
     def run(self):
         self.setup()
