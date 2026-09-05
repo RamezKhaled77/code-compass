@@ -14,11 +14,16 @@ import sys
 from pygdbmi.gdbcontroller import GdbController
 
 MAX_VALUE_LEN = 400
+USER_SOURCE = os.environ.get("CPJUDGE_USER_SOURCE", "main.cpp")
 ARRAY_TYPE_RE = re.compile(r"(\[\d*\]|std::vector|std::array|\*)")
 
 
 def payloads(responses, msg_types=("result", "notify", "console", "output")):
-    return [r for r in responses if r.get("type") in msg_types]
+    # gdb/MI occasionally yields bare strings; ignore anything unstructured.
+    return [
+        r for r in responses
+        if isinstance(r, dict) and r.get("type") in msg_types
+    ]
 
 
 class Tracer:
@@ -35,6 +40,9 @@ class Tracer:
         )
         self.stdout_chunks = []
         self.exited = False
+        self._type_cache = {}
+        self.current_function = ""
+
 
     def cmd(self, command, timeout=10):
         try:
@@ -49,6 +57,7 @@ class Tracer:
         self.cmd("-gdb-set print elements 64")
         self.cmd("-gdb-set print repeats 0")
         self.cmd("-file-exec-and-symbols %s" % self.binary)
+        self.cmd('-interpreter-exec console "skip -gfi /usr/include/c++/*"')
         self.cmd("-break-insert main")
         # MI's -exec-run does not accept shell redirection; the console `run`
         # command does, and it is the only portable way to feed stdin.
@@ -102,16 +111,20 @@ class Tracer:
         return locs, arrays
 
     def type_of(self, name):
-        for r in payloads(self.cmd('-data-evaluate-expression "sizeof(%s)"' % name)):
-            pass
-        for r in payloads(self.cmd("-symbol-info-variables")):
-            pass
-        # `whatis` via console is the most reliable across gdb versions.
-        for r in payloads(self.cmd("-interpreter-exec console \"whatis %s\"" % name)):
+        """`whatis` via console, cached per (function, name) — one gdb round
+        trip per distinct variable instead of three on every single step."""
+        key = (self.current_function, name)
+        if key in self._type_cache:
+            return self._type_cache[key]
+        vtype = ""
+        for r in payloads(self.cmd('-interpreter-exec console "whatis %s"' % name)):
             p = r.get("payload")
             if isinstance(p, str) and p.strip().startswith("type ="):
-                return p.strip().replace("type = ", "").strip()
-        return ""
+                vtype = p.strip().replace("type = ", "").strip()
+                break
+        self._type_cache[key] = vtype
+        return vtype
+
 
     @staticmethod
     def parse_container(value):
@@ -141,6 +154,12 @@ class Tracer:
             cleaned.append(re.sub(r"^\[\d+\]\s*=\s*", "", p))
         return cleaned
 
+    @staticmethod
+    def is_user_frame(frame):
+        """Only the submitted file is interesting; everything else is STL."""
+        f = frame.get("file") or ""
+        return os.path.basename(f) == USER_SOURCE
+
     # ---- main loop --------------------------------------------------------
     def run(self):
         self.setup()
@@ -153,11 +172,14 @@ class Tracer:
                 self.exited = True
                 break
             top = frames[0]
-            if top["line"] is None:
-                # no debug info here (libc etc.) -> finish out of the frame
+            if top["line"] is None or not self.is_user_frame(top):
+                # library / no-debug-info frame (STL headers, libc): step out
+                # instead of burning trace steps inside <vector> internals.
                 self.cmd("-exec-finish", timeout=15)
                 continue
 
+
+            self.current_function = top["function"]
             locs, arrays = self.locals_and_arrays()
             steps.append(
                 {

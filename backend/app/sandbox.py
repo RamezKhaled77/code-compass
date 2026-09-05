@@ -12,7 +12,7 @@ import tempfile
 from dataclasses import dataclass
 
 IMAGE = os.environ.get("CPJUDGE_IMAGE", "cpjudge-runner")
-COMPILE_TIMEOUT = int(os.environ.get("CPJUDGE_COMPILE_TIMEOUT", "10"))
+COMPILE_TIMEOUT = int(os.environ.get("CPJUDGE_COMPILE_TIMEOUT", "30"))
 MAX_OUTPUT_BYTES = 256 * 1024
 
 # "docker" (default, production) or "local". Local mode runs g++/gdb directly on
@@ -192,7 +192,8 @@ def run_binary(ws: Workspace, stdin_data: str, time_limit_s: float,
 
 
 def trace_binary(ws: Workspace, stdin_data: str, max_steps: int,
-                 memory_mb: int = 512, timeout_s: int = 45) -> dict:
+                 memory_mb: int = 512,
+                 timeout_s: int = int(os.environ.get("CPJUDGE_TRACE_TIMEOUT", "120"))) -> dict:
     ws.write("input.txt", stdin_data)
     try:
         if MODE == "local":
