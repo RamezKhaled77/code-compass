@@ -18,7 +18,11 @@ ARRAY_TYPE_RE = re.compile(r"(\[\d*\]|std::vector|std::array|\*)")
 
 
 def payloads(responses, msg_types=("result", "notify", "console", "output")):
-    return [r for r in responses if r.get("type") in msg_types]
+    # gdb/MI occasionally yields bare strings; ignore anything unstructured.
+    return [
+        r for r in responses
+        if isinstance(r, dict) and r.get("type") in msg_types
+    ]
 
 
 class Tracer:
