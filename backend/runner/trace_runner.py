@@ -14,6 +14,7 @@ import sys
 from pygdbmi.gdbcontroller import GdbController
 
 MAX_VALUE_LEN = 400
+USER_SOURCE = os.environ.get("CPJUDGE_USER_SOURCE", "main.cpp")
 ARRAY_TYPE_RE = re.compile(r"(\[\d*\]|std::vector|std::array|\*)")
 
 
@@ -56,6 +57,7 @@ class Tracer:
         self.cmd("-gdb-set print elements 64")
         self.cmd("-gdb-set print repeats 0")
         self.cmd("-file-exec-and-symbols %s" % self.binary)
+        self.cmd('-interpreter-exec console "skip -gfi /usr/include/c++/*"')
         self.cmd("-break-insert main")
         # MI's -exec-run does not accept shell redirection; the console `run`
         # command does, and it is the only portable way to feed stdin.
