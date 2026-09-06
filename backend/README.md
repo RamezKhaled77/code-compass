@@ -4,6 +4,24 @@ Real C++ execution: `g++` compilation, sandboxed runs and `gdb --interpreter=mi`
 tracing via pygdbmi. This cannot run on the Lovable edge runtime (no Docker, no
 process spawning), so run it locally or on a VPS and point the frontend at it.
 
+## Verification status (what has actually been proven)
+
+Verified end to end against the real g++/GDB path (September 2026), using
+`CPJUDGE_SANDBOX=local` because Docker is unavailable in the dev sandbox:
+
+- Judge: all 5 seeded problems return **AC** from real compiled binaries;
+  a wrong answer returns **WA** with a real diff; a syntax error returns **CE**
+  with genuine g++ diagnostics; an infinite loop returns **TLE** via the real
+  timeout.
+- Tracer: recursive Fibonacci produces a genuine growing/shrinking GDB call
+  stack (main → fib → fib → …, depth 8 observed) with real locals and correct
+  program stdout; verified both via `POST /api/trace` and in the browser UI,
+  which shows the "Verified via real backend" badge.
+
+NOT yet verified: the Docker isolation path itself (`docker compose up`) — no
+Docker daemon exists in this environment. The `local` sandbox mode uses
+rlimits only and is for development; use Docker in production.
+
 ## Requirements
 
 - Docker (the daemon must be reachable by the API process)
