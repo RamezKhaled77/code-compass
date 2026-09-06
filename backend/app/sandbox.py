@@ -38,7 +38,7 @@ def _rlimits(memory_mb: int):
         except (ValueError, OSError):
             pass
         try:
-            resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
+            resource.setrlimit(resource.RLIMIT_NPROC, (1024, 1024))
         except (ValueError, OSError):
             pass
         try:
