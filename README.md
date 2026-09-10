@@ -179,15 +179,9 @@ Please scaffold the repository with this structure, set up the Docker sandbox fi
 
 these images for references of ui / layout theme that I want it
 
-This project was built with [Lovable](https://lovable.dev).
+## Built with TanStack Start
 
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/7b906e3c-a88a-4ce0-b5a7-0bf8da5220ad).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+This project uses TanStack Start for the framework, TanStack Router for routing, and Tailwind CSS for styling. It's configured to be independent of any particular platform.
 
 ## Development
 
