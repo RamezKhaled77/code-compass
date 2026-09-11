@@ -234,9 +234,10 @@ function JudgePage() {
         setSubmission(result);
         setSubmissionEngine(used);
       } else {
-        // Custom problems only exist in the browser, so never send them to
-        // the backend (it judges built-in ids only).
-        const useBackend = connected && !isCustomProblem(problem.id);
+        // Custom problems can now be judged through the real backend too;
+        // engine.submit() will pass starter/tests inline when the problem id
+        // starts with "custom-".
+        const useBackend = connected;
         const { result, engine: used } = await engine.submit(code, problem, useBackend);
         setSubmission(result);
         setSubmissionEngine(used);
