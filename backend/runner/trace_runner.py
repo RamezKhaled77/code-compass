@@ -71,7 +71,8 @@ class Tracer:
     def frames(self, retries=1):
         out = []
         for r in payloads(self.cmd("-stack-list-frames")):
-            stack = (r.get("payload") or {}).get("stack")
+            payload = r.get("payload")
+            stack = payload.get("stack") if isinstance(payload, dict) else None
             if not stack:
                 continue
             for f in stack:
@@ -92,7 +93,8 @@ class Tracer:
     def locals_and_arrays(self):
         locs, arrays = [], []
         for r in payloads(self.cmd("-stack-list-variables --all-values")):
-            variables = (r.get("payload") or {}).get("variables")
+            payload = r.get("payload")
+            variables = payload.get("variables") if isinstance(payload, dict) else None
             if not variables:
                 continue
             for v in variables:
