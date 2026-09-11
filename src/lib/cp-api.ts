@@ -40,10 +40,10 @@ export const api = {
   health: () => request<{ ok: boolean }>("/api/health"),
   problems: () => request<Problem[]>("/api/problems"),
   problem: (id: string) => request<Problem>(`/api/problems/${id}`),
-  submit: (code: string, problemId: string) =>
+  submit: (code: string, problemId: string, starter?: string, tests?: TestCase[]) =>
     request<SubmissionResponse>("/api/submissions", {
       method: "POST",
-      body: JSON.stringify({ code, problem_id: problemId }),
+      body: JSON.stringify({ code, problem_id: problemId, starter, tests }),
     }),
   trace: (code: string, input: string, maxSteps = 2000) =>
     request<TraceResponse>("/api/trace", {
@@ -66,7 +66,9 @@ export const engine = {
     useBackend: boolean,
   ): Promise<{ result: SubmissionResponse; engine: "backend" | "browser" }> {
     if (useBackend && getBackendUrl()) {
-      return { result: await api.submit(code, problem.id), engine: "backend" };
+      const starter = isCustomProblem(problem.id) ? problem.starter : undefined;
+      const tests = isCustomProblem(problem.id) ? problem.tests : undefined;
+      return { result: await api.submit(code, problem.id, starter, tests), engine: "backend" };
     }
     const { judgeCode } = await import("./cpp-interpreter");
     return { result: judgeCode(code, problem.tests ?? []), engine: "browser" };

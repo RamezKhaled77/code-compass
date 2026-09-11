@@ -39,6 +39,8 @@ def _startup() -> None:
 class SubmissionIn(BaseModel):
     code: str = Field(max_length=MAX_CODE_BYTES)
     problem_id: str
+    starter: str | None = None
+    tests: list[dict] | None = None
 
 
 class TraceIn(BaseModel):
@@ -77,9 +79,13 @@ def api_problem(problem_id: str):
 
 
 async def _judge(payload: SubmissionIn) -> dict:
-    problem = store.get_problem(payload.problem_id, include_hidden=True)
-    if not problem:
-        raise HTTPException(404, "Unknown problem")
+    custom = payload.problem_id.startswith("custom-")
+    if custom and payload.starter is not None and payload.tests is not None:
+        problem = {"id": payload.problem_id, "starter": payload.starter, "tests": payload.tests}
+    else:
+        problem = store.get_problem(payload.problem_id, include_hidden=True)
+        if not problem:
+            raise HTTPException(404, "Unknown problem")
 
     with Workspace(payload.code) as ws:
         ok, compiler_output = await asyncio.to_thread(compile_cpp, ws)
@@ -87,10 +93,13 @@ async def _judge(payload: SubmissionIn) -> dict:
             return {"verdict": "CE", "compiler_output": compiler_output, "results": []}
 
         results, verdict = [], "AC"
-        for idx, test in enumerate(problem["tests"]):
+        tests = problem.get("tests", []) if not custom else payload.tests
+        tlimit = problem.get("time_limit_ms", 2000) if not custom else (payload.tests[0].get("time_limit_ms") or 2000) if custom and payload.tests else 2000
+        memlimit = problem.get("memory_mb", 256) if not custom else (payload.tests[0].get("memory_mb") or 256) if custom and payload.tests else 256
+        for idx, test in enumerate(tests):
             run = await asyncio.to_thread(
                 run_binary, ws, test["input"],
-                problem["time_limit_ms"] / 1000.0, problem["memory_mb"],
+                tlimit / 1000.0, memlimit,
             )
             if run.timed_out:
                 status = "TLE"
@@ -105,10 +114,10 @@ async def _judge(payload: SubmissionIn) -> dict:
             results.append({
                 "index": idx,
                 "status": status,
-                "hidden": bool(test["hidden"]),
-                "input": None if test["hidden"] else test["input"],
-                "expected": None if test["hidden"] else test["expected"],
-                "actual": None if test["hidden"] else run.stdout,
+                "hidden": bool(test.get("hidden", False)),
+                "input": None if test.get("hidden", False) else test.get("input"),
+                "expected": None if test.get("hidden", False) else test.get("expected"),
+                "actual": None if test.get("hidden", False) else run.stdout,
                 "stderr": run.stderr[-2000:],
                 "exit_code": run.exit_code,
                 "output_truncated": run.output_truncated,
