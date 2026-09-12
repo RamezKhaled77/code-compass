@@ -18,6 +18,10 @@ from .sandbox import SandboxError, Workspace, compile_cpp, run_binary, trace_bin
 
 MAX_CODE_BYTES = 100_000
 MAX_TRACE_STEPS = int(os.environ.get("CPJUDGE_MAX_STEPS", "2000"))
+# Cap the size of custom problems' inline test cases so a single submission
+# cannot flood the sandbox with an unbounded list of tests or gigantic payloads.
+MAX_CUSTOM_TESTS = int(os.environ.get("CPJUDGE_MAX_CUSTOM_TESTS", "10"))
+MAX_CUSTOM_TEST_FIELD_CHARS = int(os.environ.get("CPJUDGE_MAX_CUSTOM_TEST_CHARS", "1000"))
 CONCURRENCY = int(os.environ.get("CPJUDGE_CONCURRENCY", "2"))
 
 app = FastAPI(title="CP Judge & Visual Tracer")
@@ -57,6 +61,42 @@ def normalize(text: str) -> str:
     return "\n".join(lines)
 
 
+def _validate_custom_tests(tests: list[dict]) -> None:
+    """Reject custom-problem inline tests that exceed the configured caps.
+
+    Runs before any compilation/execution so oversized payloads are refused
+    cleanly with a 400 rather than flooding the sandbox or hanging.
+    """
+    if not isinstance(tests, list):
+        raise HTTPException(400, "tests must be a list of test-case objects.")
+    if len(tests) > MAX_CUSTOM_TESTS:
+        raise HTTPException(
+            400,
+            f"Too many test cases: {len(tests)} exceeds the maximum of "
+            f"{MAX_CUSTOM_TESTS} allowed per custom problem.",
+        )
+    for idx, test in enumerate(tests):
+        if not isinstance(test, dict):
+            raise HTTPException(400, f"test at index {idx} must be an object.")
+        for field in ("input", "expected"):
+            value = test.get(field)
+            # Allow absent/None only for hidden tests; hidden is optional but
+            # treat a missing value as empty (valid).
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise HTTPException(
+                    400, f"test at index {idx} field '{field}' must be a string."
+                )
+            if len(value) > MAX_CUSTOM_TEST_FIELD_CHARS:
+                raise HTTPException(
+                    400,
+                    f"test at index {idx} field '{field}' is {len(value)} "
+                    f"characters, exceeding the maximum of "
+                    f"{MAX_CUSTOM_TEST_FIELD_CHARS}.",
+                )
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True}
@@ -81,6 +121,9 @@ def api_problem(problem_id: str):
 async def _judge(payload: SubmissionIn) -> dict:
     custom = payload.problem_id.startswith("custom-")
     if custom and payload.starter is not None and payload.tests is not None:
+        # Enforce the inline test-case caps *before* compiling or running
+        # anything, so oversized custom problems are refused with a clean 400.
+        _validate_custom_tests(payload.tests)
         problem = {"id": payload.problem_id, "starter": payload.starter, "tests": payload.tests}
     else:
         problem = store.get_problem(payload.problem_id, include_hidden=True)
