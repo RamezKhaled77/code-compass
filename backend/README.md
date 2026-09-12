@@ -106,3 +106,36 @@ at most `CPJUDGE_MAX_CUSTOM_TESTS` (10) tests, each field under
 Open the web app, click **Backend**, and paste your API base URL (e.g.
 `http://localhost:8000`). It is stored in the browser only. Set
 `CPJUDGE_ALLOW_ORIGINS` to your frontend origin in production.
+
+## Tests
+
+The backend ships a pytest suite under `backend/tests`. It boots the app
+in-process against a throwaway SQLite DB (never your real `cpjudge.db`)
+and covers the HTTP error policy, the judge verdict logic, the real
+Docker judge path, tracer semantics (gdb in the container), and two slow
+security properties. It is the automated version of the manual sweep that
+caught the project's past bugs (stdin plumbing, `expected: null` crash,
+body-reflection leak, per-test recompiles, tracer visibility bugs).
+
+```bash
+cd backend
+python3 -m pip install -r requirements-dev.txt   # pytest + httpx
+
+python3 -m pytest                  # full suite (~2.5 min; real Docker judging + tracing)
+python3 -m pytest -m "not docker"  # fast subset (~1 s): HTTP policy + verdict logic with the sandbox stubbed — runs without Docker
+python3 -m pytest -m "not slow"    # skip the slow security probes (network isolation, OOM kill)
+```
+
+- `docker`-marked tests drive the real sandbox (compile/run/gdb containers).
+  They skip automatically — with a reason, not a failure — when the Docker
+  daemon or the `cpjudge-runner` image is unavailable. Build the image with
+  `docker build -t cpjudge-runner ./runner`.
+- `slow`-marked tests prove the isolation properties that only exist under
+  Docker (`--network none` actually blocking an outbound connection, and a
+  700 MB allocation actually getting OOM-killed by the 256 MB cap). Exclude
+  them in a quick dev loop, but a full check must run them.
+- One test is `xfail(strict=True)`: the local-mode double gate
+  (`CPJUDGE_SANDBOX=local` should refuse to run without an explicit
+  `ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true` opt-in). That gate is **not
+  implemented yet**; the strict xfail turns green the moment it lands.
+
