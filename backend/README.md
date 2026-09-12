@@ -79,6 +79,28 @@ at 256 KB. Containers are never reused. GDB tracing runs in the same jail.
 | POST | `/api/submissions` | `{ code, problem_id }` | `{ verdict, compiler_output, results[] }` |
 | POST | `/api/trace` | `{ code, input, max_steps }` | `{ steps[], truncated, stdout }` |
 
+## Error-handling policy (verified against the real server)
+
+A failing *verdict* (WA / CE / TLE / RE) is a valid request whose result is a
+failing verdict: it is always HTTP **200** with the verdict in the body, never
+an HTTP-level error. Only a bad *request* or a broken *environment* produces a
+non-200 status:
+
+| Status | Case | Body shape |
+| --- | --- | --- |
+| 200 | Valid request, any verdict (AC / WA / CE / TLE / RE), and any trace result | verdict-specific |
+| 413 | Request body over `CPJUDGE_MAX_BODY_BYTES` (default 1 MB) — rejected before buffering | `{"detail": "..."}` |
+| 422 | Pydantic-level validation failure (missing field, malformed JSON, `code` over 100 000 chars) — FastAPI's idiomatic default | `{"detail": [...]}` |
+| 400 | Application-level validation (unknown/malformed custom test fields, over-limit custom tests) | `{"detail": "..."}` |
+| 404 | Unknown `problem_id` (built-in problems, and `GET /api/problems/{id}`) | `{"detail": "..."}` |
+| 503 | Sandbox genuinely unavailable (Docker binary/daemon missing) | `{"detail": "..."}` |
+| 500 | Anything unhandled — structured, no traceback to the client; full detail logged server-side | `{"detail": "..."}` |
+
+Custom-problem inline tests are additionally bounded before compile/run:
+at most `CPJUDGE_MAX_CUSTOM_TESTS` (10) tests, each field under
+`CPJUDGE_MAX_CUSTOM_TEST_CHARS` (1000) characters, `time_limit_ms` between
+100 and 15000, and `memory_mb` between 32 and 2048.
+
 ## Connecting the frontend
 
 Open the web app, click **Backend**, and paste your API base URL (e.g.

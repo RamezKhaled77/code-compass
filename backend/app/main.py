@@ -7,14 +7,18 @@ concurrent submissions do not thrash the host.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import problems as store
 from .sandbox import SandboxError, Workspace, compile_cpp, run_binary, trace_binary
+
+logger = logging.getLogger("cpjudge")
 
 MAX_CODE_BYTES = 100_000
 MAX_TRACE_STEPS = int(os.environ.get("CPJUDGE_MAX_STEPS", "2000"))
@@ -22,9 +26,78 @@ MAX_TRACE_STEPS = int(os.environ.get("CPJUDGE_MAX_STEPS", "2000"))
 # cannot flood the sandbox with an unbounded list of tests or gigantic payloads.
 MAX_CUSTOM_TESTS = int(os.environ.get("CPJUDGE_MAX_CUSTOM_TESTS", "10"))
 MAX_CUSTOM_TEST_FIELD_CHARS = int(os.environ.get("CPJUDGE_MAX_CUSTOM_TEST_CHARS", "1000"))
+# Per-test execution bounds for custom problems. Without these, a client could
+# send time_limit_ms: 999999 (a request that runs for hours) or a non-numeric
+# value that crashed the judge with an unhandled TypeError.
+MIN_TEST_TIME_MS, MAX_TEST_TIME_MS = 100, 15_000
+MIN_TEST_MEMORY_MB, MAX_TEST_MEMORY_MB = 32, 2048
+# Transport-level request-body cap. Neither uvicorn nor FastAPI imposes one,
+# so a multi-hundred-MB body would otherwise be fully buffered before Pydantic
+# rejects it (and its 422 echoes the whole payload back to the client).
+MAX_REQUEST_BODY_BYTES = int(os.environ.get("CPJUDGE_MAX_BODY_BYTES", 1 * 1024 * 1024))
 CONCURRENCY = int(os.environ.get("CPJUDGE_CONCURRENCY", "2"))
 
 app = FastAPI(title="CP Judge & Visual Tracer")
+
+
+class BodyLimitMiddleware:
+    """Reject request bodies larger than MAX_REQUEST_BODY_BYTES with a 413.
+
+    Declared sizes (Content-Length) are rejected before the body is read;
+    chunked bodies are counted as they stream and cut off before the app's
+    response reaches the client.
+    """
+
+    def __init__(self, app, max_bytes: int):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        declared = 0
+        for key, value in scope.get("headers", []):
+            if key == b"content-length":
+                declared = int(value)
+                break
+        if declared > self.max_bytes:
+            response = JSONResponse(
+                {"detail": f"Request body too large: {declared} bytes exceeds the "
+                           f"{self.max_bytes}-byte limit."},
+                status_code=413,
+            )
+            await response(scope, receive, send)
+            return
+
+        received = 0
+        replied = False
+
+        async def counting_receive():
+            nonlocal received
+            msg = await receive()
+            if msg["type"] == "http.request":
+                received += len(msg.get("body", b""))
+            return msg
+
+        async def guarded_send(message):
+            nonlocal replied
+            if received > self.max_bytes:
+                if replied or message["type"] != "http.response.start":
+                    return
+                replied = True
+                response = JSONResponse(
+                    {"detail": f"Request body exceeds the {self.max_bytes}-byte limit."},
+                    status_code=413,
+                )
+                await response(scope, receive, send)
+                return
+            await send(message)
+
+        await self.app(scope, counting_receive, guarded_send)
+
+
+app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.environ.get("CPJUDGE_ALLOW_ORIGINS", "*").split(","),
@@ -33,6 +106,20 @@ app.add_middleware(
 )
 
 _semaphore = asyncio.Semaphore(CONCURRENCY)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Last-resort handler: never leak a raw traceback to the client.
+
+    Full detail (traceback) stays in the server log; the client gets the same
+    {"detail": "..."} shape every other application-level error uses.
+    """
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        {"detail": "Internal server error."},
+        status_code=500,
+    )
 
 
 @app.on_event("startup")
@@ -66,6 +153,9 @@ def _validate_custom_tests(tests: list[dict]) -> None:
 
     Runs before any compilation/execution so oversized payloads are refused
     cleanly with a 400 rather than flooding the sandbox or hanging.
+    Also normalizes absent input/expected to "" and range-checks the optional
+    per-test time/memory fields (a non-numeric time_limit_ms used to reach the
+    judge and crash with an unhandled TypeError -> raw 500).
     """
     if not isinstance(tests, list):
         raise HTTPException(400, "tests must be a list of test-case objects.")
@@ -80,9 +170,10 @@ def _validate_custom_tests(tests: list[dict]) -> None:
             raise HTTPException(400, f"test at index {idx} must be an object.")
         for field in ("input", "expected"):
             value = test.get(field)
-            # Allow absent/None only for hidden tests; hidden is optional but
-            # treat a missing value as empty (valid).
+            # Absent/None means empty (valid) — but actually *store* that, or
+            # the judge later calls normalize(None) and 500s.
             if value is None:
+                test[field] = ""
                 continue
             if not isinstance(value, str):
                 raise HTTPException(
@@ -94,6 +185,20 @@ def _validate_custom_tests(tests: list[dict]) -> None:
                     f"test at index {idx} field '{field}' is {len(value)} "
                     f"characters, exceeding the maximum of "
                     f"{MAX_CUSTOM_TEST_FIELD_CHARS}.",
+                )
+        for field, lo, hi in (
+            ("time_limit_ms", MIN_TEST_TIME_MS, MAX_TEST_TIME_MS),
+            ("memory_mb", MIN_TEST_MEMORY_MB, MAX_TEST_MEMORY_MB),
+        ):
+            value = test.get(field)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not (lo <= value <= hi):
+                raise HTTPException(
+                    400,
+                    f"test at index {idx} field '{field}' must be a number "
+                    f"between {lo} and {hi}.",
                 )
 
 
