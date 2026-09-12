@@ -79,7 +79,7 @@ class RunResult:
 def _docker(workdir: str, args: list[str], memory: str, cpus: str, timeout: int,
             stdin_data: str | None = None) -> subprocess.CompletedProcess:
     cmd = [
-        "docker", "run", "--rm",
+        "docker", "run", "-i", "--rm",
         "--network", "none",
         "--memory", memory,
         "--memory-swap", memory,
