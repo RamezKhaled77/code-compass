@@ -15,7 +15,87 @@ from pygdbmi.gdbcontroller import GdbController
 
 MAX_VALUE_LEN = 400
 USER_SOURCE = os.environ.get("CPJUDGE_USER_SOURCE", "main.cpp")
-ARRAY_TYPE_RE = re.compile(r"(\[\d*\]|std::vector|std::array|\*)")
+
+# ---- container classification (Bug class 3) -------------------------------
+# Whether an STL container is index-addressable (frontend can highlight a[ i ])
+# or key-addressed (map) — used to render them appropriately.
+INDEXABLE_TYPE_RE = re.compile(r"\b(?:std::)?(?:vector|array)\b")
+
+# ---- source-side declaration detection (Bug classes 1 & 2) ----------------
+# Finds "TYPE NAME" (and comma lists of names) so we can tell whether a
+# variable is in scope yet at the current source line. It is intentionally a
+# heuristic tuned for the built-in problem set — not a full C++ parser.
+DECL_FIRST_RE = re.compile(
+    r"""(?ix)(?<![\w./>])
+        (?P<type>
+            long\s+long|unsigned\s+long|unsigned\s+int|unsigned|signed
+            |short|int|char|bool|float|double|void|auto|size_t|string|std::string
+            |(?:std::)?(?:vector|array|map|unordered_map|unordered_multimap|unordered_set
+                         |unordered_multiset|multimap|multiset|set|stack|queue|deque|list)
+             \s*<[^>{};]*>
+            |[A-Za-z_]\w*
+        )
+        \s*[&*]*\s+(?P<name>[A-Za-z_]\w*)\b
+    """
+)
+# Compiler-internal names (GCC's range-for temporaries) have a reserved "__" prefix.
+MAGIC_RE = re.compile(r"^__")
+
+
+def _strip_source_junk(line):
+    """Remove comments and string/char literals before declaration scanning."""
+    line = re.sub(r"/\*.*?\*/", "", line, flags=re.S)
+    line = re.sub(r"//.*$", "", line)
+    line = re.sub(r"\"(?:[^\"\\\\]|\\\\.)*\"", " ", line)
+    line = re.sub(r"'(?:[^'\\\\]|\\\\.)*'", " ", line)
+    return line
+
+
+def _continuation_names(rest):
+    """Names that follow the first declarator in a comma-separated declaration
+    list, e.g. `int n, target;` -> {target} and `int lo=0, hi=n-1, ans=-1;`
+    -> {hi, ans}. Only top-level commas (outside (), [], {}) before the
+    statement's ending ';' are considered declarator separators."""
+    names = set()
+    depth, seg = 0, ""
+    segments = []
+    for ch in rest:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth > 0:
+            depth -= 1
+        if ch == "," and depth == 0:
+            segments.append(seg)
+            seg = ""
+        else:
+            seg += ch
+            if ch == ";" and depth == 0:
+                segments.append(seg)
+                seg = ""
+                break
+    if seg.strip():
+        segments.append(seg)
+    for part in segments:
+        stripped = part.strip()
+        if not stripped:
+            continue
+        eq = stripped.find("=")
+        m = re.match(r"[A-Za-z_]\w*", stripped)
+        if m and (eq == -1 or m.end() <= eq):
+            names.add(m.group(0))
+    return names
+
+
+def _declared_names(line):
+    """Set of variable names declared on a given source line (heuristic)."""
+    text = _strip_source_junk(line)
+    if not text or text.lstrip().startswith("#"):
+        return set()
+    names = set()
+    for m in DECL_FIRST_RE.finditer(text):
+        names.add(m.group("name"))
+        names.update(_continuation_names(text[m.end():]))
+    return names
 
 
 def payloads(responses, msg_types=("result", "notify", "console", "output")):
@@ -42,6 +122,12 @@ class Tracer:
         self.exited = False
         self._type_cache = {}
         self.current_function = ""
+        # Source lines and, for each variable name, the source lines on which
+        # that name is declared. Used to keep variables/data structures hidden
+        # until the current execution line reaches their declaration (bug 1/2).
+        self.source_lines = []
+        self.decl_lines = {}
+        self.indexable_names = set()  # index-addressable containers in scope
 
 
     def cmd(self, command, timeout=10):
@@ -59,6 +145,7 @@ class Tracer:
         self.cmd("-file-exec-and-symbols %s" % self.binary)
         self.cmd('-interpreter-exec console "skip -gfi /usr/include/c++/*"')
         self.cmd("-break-insert main")
+        self._load_source()
         # MI's -exec-run does not accept shell redirection; the console `run`
         # command does, and it is the only portable way to feed stdin.
         self.cmd(
@@ -66,6 +153,150 @@ class Tracer:
             % (self.input_path, self.stdout_path),
             timeout=25,
         )
+
+    # ---- source-line declaration tracking (Bug classes 1 & 2) -------------
+    def _load_source(self):
+        """Read the submitted source so we can map each variable to the line
+        (or lines) on which it is declared. If it cannot be read (should not
+        happen inside the sandbox), all variables remain unconditionally
+        visible and tracing degrades gracefully to the old behaviour."""
+        try:
+            with open(USER_SOURCE, encoding="utf-8") as fh:
+                self.source_lines = fh.read().splitlines()
+        except OSError:
+            self.source_lines = []
+            return
+        self.decl_lines = {}
+        for lineno, line in enumerate(self.source_lines, start=1):  # 1-based
+            for name in _declared_names(line):
+                self.decl_lines.setdefault(name, []).append(lineno)
+
+    def active_decl(self, name, line):
+        """Nearest declaration line of `name` at or before `line`, or 0 if the
+        variable is not yet declared at that source line. Unknown names (which
+        the heuristic could not resolve) are treated as always visible."""
+        lines = self.decl_lines.get(name)
+        if not lines:
+            return 0
+        nearest = 0
+        for d in lines:
+            if line >= d >= nearest:
+                nearest = d
+        return nearest
+
+    # ---- container rendering (Bug class 3) --------------------------------
+    @staticmethod
+    def _container_kind(vtype):
+        """Classify an STL type as 'array' (indexable), 'map', 'set', 'stack'
+        or 'seq' (queue/deque/list), or None if it is not a rendered data
+        structure (e.g. an iterator — so we stop dumping raw iterator memory)."""
+        t = vtype or ""
+        if re.search(r"\b(?:std::)?(?:unordered_map|unordered_multimap|multimap|map)\b", t):
+            return "map"
+        if INDEXABLE_TYPE_RE.search(t):
+            return "array"
+        if re.search(r"\b(?:std::)?(?:unordered_set|unordered_multiset|multiset|set)\b", t):
+            return "set"
+        if re.search(r"\b(?:std::)?stack\b", t):
+            return "stack"
+        if re.search(r"\b(?:std::)?(?:queue|deque|list)\b", t):
+            return "seq"
+        return None
+
+    @staticmethod
+    def _split_top(inner):
+        parts, depth, buf = [], 0, ""
+        for ch in inner:
+            if ch in "{[(":
+                depth += 1
+            elif ch in "}])":
+                depth -= 1
+            if ch == "," and depth == 0:
+                parts.append(buf.strip())
+                buf = ""
+            else:
+                buf += ch
+        if buf.strip():
+            parts.append(buf.strip())
+        return parts
+
+    def parse_container_raw(self, value, kind):
+        """Turn a pretty-printed STL container back into a flat value list.
+        Returns (values, keys-or-None, indexable). Maps keep their keys so the
+        frontend can render key->value instead of a misleading index list."""
+        value = value.strip()
+        if not value or "<error" in value:
+            return None
+        body = None
+        if value.startswith("{") and value.endswith("}"):
+            body = value[1:-1]
+        else:
+            b = value.find("{")
+            e = value.rfind("}")
+            if b != -1 and e > b:
+                body = value[b + 1:e]
+        if body is None:
+            # e.g. "std::unordered_map with 0 elements" (empty, no braces)
+            if kind in ("map", "set", "stack", "seq"):
+                return [], None, False
+            return None
+        items = self._split_top(body)
+        if kind == "array":
+            vals = [re.sub(r"^\[\d+\]\s*=\s*", "", p) for p in items]
+            return vals, None, True
+        if kind == "map":
+            keys, vals = [], []
+            for p in items:
+                mm = re.match(r"\[(.*?)\]\s*=\s*(.*)$", p)
+                if mm:
+                    keys.append(mm.group(1).strip())
+                    vals.append(mm.group(2).strip())
+                else:
+                    keys.append("?")
+                    vals.append(p)
+            return vals, keys, False
+        # set / stack / queue / deque / list: ordered but not index-addressable
+        vals = [re.sub(r"^\[\d+\]\s*=\s*", "", p) for p in items]
+        return vals, None, False
+
+    # ---- index highlighting (Bug class 4) ----------------------------------
+    def eval_int(self, expr):
+        """Safely evaluate a side-effect-free integer expression in the current
+        frame. Returns None on any failure so a probe never disturbs tracing."""
+        for r in payloads(self.cmd('-interpreter-exec console "print %s"' % expr)):
+            p = r.get("payload")
+            if isinstance(p, str):
+                lines = p.strip().splitlines()
+                if lines:
+                    m = re.search(r"=\s*(-?\d+)\s*$", lines[-1])
+                    if m:
+                        return int(m.group(1))
+        return None
+
+    def array_accesses(self, line):
+        """For the current source line, report which indexable containers are
+        subscripted by an in-scope variable, e.g. `a[i]` -> {'array':'a',
+        'index':3,'expr':'i'} so the frontend can highlight that slot."""
+        if not (1 <= line <= len(self.source_lines)):
+            return []
+        src = self.source_lines[line - 1]
+        cut = src.find("//")
+        if cut != -1:
+            src = src[:cut]
+        out = []
+        for m in re.finditer(
+            r"\b([A-Za-z_]\w*)\s*\[\s*([A-Za-z_]\w*(?:\s*[+-]\s*\d+)?)\s*\]", src
+        ):
+            base, expr = m.group(1), m.group(2)
+            if base not in self.indexable_names:
+                continue
+            if re.search(r"\+\+|--", expr):
+                continue  # never evaluate anything with side effects
+            val = self.eval_int(expr)
+            if val is None:
+                continue
+            out.append({"array": base, "index": val, "expr": expr})
+        return out
 
     # ---- state extraction -------------------------------------------------
     def frames(self, retries=1):
@@ -90,8 +321,9 @@ class Tracer:
         return out
 
 
-    def locals_and_arrays(self):
+    def locals_and_arrays(self, line):
         locs, arrays = [], []
+        self.indexable_names = set()
         for r in payloads(self.cmd("-stack-list-variables --all-values")):
             payload = r.get("payload")
             variables = payload.get("variables") if isinstance(payload, dict) else None
@@ -99,17 +331,31 @@ class Tracer:
                 continue
             for v in variables:
                 name = v.get("name")
-                value = str(v.get("value", ""))
-                if len(value) > MAX_VALUE_LEN:
-                    value = value[:MAX_VALUE_LEN] + " ..."
+                if not name or MAGIC_RE.match(name):
+                    # skip empty and GCC's compiler-internal ("__for_*") vars
+                    continue
+                # Only reveal a variable once the cursor is at/after its
+                # declaration/construction line (Bug classes 1 & 2).
+                if name in self.decl_lines and self.active_decl(name, line) == 0:
+                    continue
+                raw = str(v.get("value", ""))
+                value = raw if len(raw) <= MAX_VALUE_LEN else raw[:MAX_VALUE_LEN] + " ..."
                 vtype = self.type_of(name)
                 locs.append({"name": name, "type": vtype, "value": value})
-                if ARRAY_TYPE_RE.search(vtype or "") or value.startswith("{"):
-                    values = self.parse_container(value)
-                    if values is not None:
-                        arrays.append(
-                            {"name": name, "type": vtype, "values": values}
-                        )
+                kind = self._container_kind(vtype)
+                if kind is None:
+                    continue
+                parsed = self.parse_container_raw(raw, kind)
+                if parsed is None:
+                    continue
+                vals, keys, indexable = parsed
+                entry = {"name": name, "type": vtype, "values": vals,
+                         "indexable": indexable}
+                if keys is not None:
+                    entry["keys"] = keys
+                arrays.append(entry)
+                if indexable:
+                    self.indexable_names.add(name)
         return locs, arrays
 
     def type_of(self, name):
@@ -126,35 +372,6 @@ class Tracer:
                 break
         self._type_cache[key] = vtype
         return vtype
-
-
-    @staticmethod
-    def parse_container(value):
-        """Turn a gdb pretty-printed aggregate into a flat list of strings."""
-        value = value.strip()
-        if not (value.startswith("{") and value.endswith("}")):
-            return None
-        inner = value[1:-1].strip()
-        if not inner:
-            return []
-        parts, depth, buf = [], 0, ""
-        for ch in inner:
-            if ch in "{[(":
-                depth += 1
-            elif ch in "}])":
-                depth -= 1
-            if ch == "," and depth == 0:
-                parts.append(buf.strip())
-                buf = ""
-            else:
-                buf += ch
-        if buf.strip():
-            parts.append(buf.strip())
-        cleaned = []
-        for p in parts:
-            # strip "[0] = " style prefixes emitted by pretty-printers
-            cleaned.append(re.sub(r"^\[\d+\]\s*=\s*", "", p))
-        return cleaned
 
     @staticmethod
     def is_user_frame(frame):
@@ -182,7 +399,7 @@ class Tracer:
 
 
             self.current_function = top["function"]
-            locs, arrays = self.locals_and_arrays()
+            locs, arrays = self.locals_and_arrays(top["line"])
             steps.append(
                 {
                     "step": len(steps),
@@ -194,6 +411,7 @@ class Tracer:
                         for f in frames
                     ],
                     "arrays": arrays,
+                    "array_accesses": self.array_accesses(top["line"]),
                 }
             )
 
