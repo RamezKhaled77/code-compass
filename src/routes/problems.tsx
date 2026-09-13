@@ -41,6 +41,29 @@ export const Route = createFileRoute("/problems")({
 
 const LEVELS = ["Easy", "Medium", "Hard"] as const;
 
+// Mirror of the backend's custom-problem caps (backend/app/main.py), so users
+// see the limits up front instead of discovering them via a rejected run.
+const MAX_TESTS = 10;
+const MAX_FIELD_CHARS = 1000;
+const MIN_TIME_MS = 100;
+const MAX_TIME_MS = 15_000;
+const MIN_MEMORY_MB = 32;
+const MAX_MEMORY_MB = 2048;
+
+function FieldCount({ length }: { length: number }) {
+  if (length <= MAX_FIELD_CHARS - 200) return null;
+  return (
+    <span
+      className={cn(
+        "chip text-[9px]",
+        length > MAX_FIELD_CHARS ? "bg-warn text-warn-foreground" : "bg-paper",
+      )}
+    >
+      {length}/{MAX_FIELD_CHARS}
+    </span>
+  );
+}
+
 function emptyProblem(): Problem {
   return {
     id: newCustomId(),
@@ -75,10 +98,15 @@ function ProblemAuthorPage() {
     setDirty(true);
   };
 
-  const addTest = () => patch({ tests: [...(draft.tests ?? []), { input: "", expected: "" }] });
+  const addTest = () => {
+    if ((draft.tests?.length ?? 0) >= MAX_TESTS) {
+      toast.error(`At most ${MAX_TESTS} test cases per problem.`);
+      return;
+    }
+    patch({ tests: [...(draft.tests ?? []), { input: "", expected: "" }] });
+  };
 
-  const removeTest = (i: number) =>
-    patch({ tests: (draft.tests ?? []).filter((_, j) => j !== i) });
+  const removeTest = (i: number) => patch({ tests: (draft.tests ?? []).filter((_, j) => j !== i) });
 
   const save = () => {
     if (!draft.title.trim()) {
@@ -88,6 +116,25 @@ function ProblemAuthorPage() {
     const tests = (draft.tests ?? []).filter((t) => t.input !== "" || t.expected !== "");
     if (tests.length === 0) {
       toast.error("Add at least one test case");
+      return;
+    }
+    if (tests.length > MAX_TESTS) {
+      toast.error(`At most ${MAX_TESTS} test cases per problem (you have ${tests.length}).`);
+      return;
+    }
+    const tooLong = tests.findIndex(
+      (t) => t.input.length > MAX_FIELD_CHARS || t.expected.length > MAX_FIELD_CHARS,
+    );
+    if (tooLong !== -1) {
+      toast.error(`Test #${tooLong + 1} exceeds the ${MAX_FIELD_CHARS}-character limit per field.`);
+      return;
+    }
+    if (draft.time_limit_ms < MIN_TIME_MS || draft.time_limit_ms > MAX_TIME_MS) {
+      toast.error(`Time limit must be between ${MIN_TIME_MS} and ${MAX_TIME_MS} ms.`);
+      return;
+    }
+    if (draft.memory_mb < MIN_MEMORY_MB || draft.memory_mb > MAX_MEMORY_MB) {
+      toast.error(`Memory limit must be between ${MIN_MEMORY_MB} and ${MAX_MEMORY_MB} MB.`);
       return;
     }
     setList(saveCustomProblem({ ...draft, title: draft.title.trim(), tests }));
@@ -158,9 +205,9 @@ function ProblemAuthorPage() {
         <section>
           <h1 className="font-display text-3xl font-bold">Create your own problems</h1>
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-            Write a statement, set limits, add as many stdin / expected-output test
-            cases as you want. Saved problems appear in the judge sidebar under their
-            difficulty and work with both Run and Visualize.
+            Write a statement, set limits, add as many stdin / expected-output test cases as you
+            want. Saved problems appear in the judge sidebar under their difficulty and work with
+            both Run and Visualize.
           </p>
         </section>
 
@@ -186,9 +233,7 @@ function ProblemAuthorPage() {
                     )}
                   >
                     {p.title}
-                    <span className="ml-1 text-[10px] text-muted-foreground">
-                      · {p.difficulty}
-                    </span>
+                    <span className="ml-1 text-[10px] text-muted-foreground">· {p.difficulty}</span>
                   </button>
                   <button
                     type="button"
@@ -281,7 +326,8 @@ function ProblemAuthorPage() {
                   <input
                     id="p-time"
                     type="number"
-                    min={100}
+                    min={MIN_TIME_MS}
+                    max={MAX_TIME_MS}
                     step={100}
                     value={draft.time_limit_ms}
                     onChange={(e) => patch({ time_limit_ms: Number(e.target.value) || 2000 })}
@@ -295,7 +341,8 @@ function ProblemAuthorPage() {
                   <input
                     id="p-mem"
                     type="number"
-                    min={16}
+                    min={MIN_MEMORY_MB}
+                    max={MAX_MEMORY_MB}
                     step={16}
                     value={draft.memory_mb}
                     onChange={(e) => patch({ memory_mb: Number(e.target.value) || 256 })}
@@ -310,9 +357,14 @@ function ProblemAuthorPage() {
               <div className="flex items-center gap-2 border-b bg-band px-3 py-2 font-display text-xs font-bold">
                 Test cases
                 <span className="chip ml-auto bg-paper text-[9px]">
-                  {(draft.tests ?? []).length}
+                  {(draft.tests ?? []).length}/{MAX_TESTS}
                 </span>
               </div>
+              <p className="border-b bg-muted/60 px-3 py-1.5 text-[11px] text-muted-foreground">
+                Up to {MAX_TESTS} test cases, each stdin/expected field ≤ {MAX_FIELD_CHARS}{" "}
+                characters. Time limit {MIN_TIME_MS}–{MAX_TIME_MS} ms, memory {MIN_MEMORY_MB}–
+                {MAX_MEMORY_MB} MB — the backend enforces the same limits again on Run.
+              </p>
               <div className="space-y-3 p-3">
                 {(draft.tests ?? []).map((t, i) => (
                   <div key={i} className="panel space-y-2 p-2">
@@ -336,24 +388,34 @@ function ProblemAuthorPage() {
                       </button>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      <textarea
-                        aria-label={`Test ${i + 1} input`}
-                        value={t.input}
-                        onChange={(e) => patchTest(i, { input: e.target.value })}
-                        rows={3}
-                        spellCheck={false}
-                        placeholder="stdin"
-                        className="panel w-full resize-y bg-paper p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
-                      />
-                      <textarea
-                        aria-label={`Test ${i + 1} expected output`}
-                        value={t.expected}
-                        onChange={(e) => patchTest(i, { expected: e.target.value })}
-                        rows={3}
-                        spellCheck={false}
-                        placeholder="expected stdout"
-                        className="panel w-full resize-y bg-paper p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
-                      />
+                      <div className="space-y-1">
+                        <textarea
+                          aria-label={`Test ${i + 1} input`}
+                          value={t.input}
+                          onChange={(e) => patchTest(i, { input: e.target.value })}
+                          rows={3}
+                          spellCheck={false}
+                          placeholder="stdin"
+                          className="panel w-full resize-y bg-paper p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+                        />
+                        <div className="flex justify-end">
+                          <FieldCount length={t.input.length} />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <textarea
+                          aria-label={`Test ${i + 1} expected output`}
+                          value={t.expected}
+                          onChange={(e) => patchTest(i, { expected: e.target.value })}
+                          rows={3}
+                          spellCheck={false}
+                          placeholder="expected stdout"
+                          className="panel w-full resize-y bg-paper p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+                        />
+                        <div className="flex justify-end">
+                          <FieldCount length={t.expected.length} />
+                        </div>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -380,9 +442,7 @@ function ProblemAuthorPage() {
               <Button className="gap-1.5" onClick={save}>
                 <Save className="size-4" /> Save problem
               </Button>
-              {dirty && (
-                <span className="text-xs text-muted-foreground">Unsaved changes</span>
-              )}
+              {dirty && <span className="text-xs text-muted-foreground">Unsaved changes</span>}
               <Link to="/" className="ml-auto text-xs font-semibold underline">
                 Go solve it →
               </Link>

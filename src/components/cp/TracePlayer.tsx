@@ -16,7 +16,6 @@ import { cn } from "@/lib/utils";
 import { isTypingTarget } from "@/lib/shortcuts";
 import type { TraceResponse } from "@/lib/cp-types";
 
-
 const SPEEDS = [0.5, 1, 2, 4];
 const TABS = ["Variables", "Call Stack", "Data Structures"] as const;
 type Tab = (typeof TABS)[number];
@@ -24,10 +23,12 @@ type Tab = (typeof TABS)[number];
 export function TracePlayer({
   trace,
   source,
+  problemTitle,
   onClose,
 }: {
   trace: TraceResponse;
   source: string;
+  problemTitle?: string | undefined;
   onClose: () => void;
 }) {
   const [index, setIndex] = useState(0);
@@ -115,11 +116,10 @@ export function TracePlayer({
     return () => window.removeEventListener("keydown", onKey);
   }, [total, onClose]);
 
-
   if (!total) {
     return (
       <section className="panel-raised space-y-3 p-4">
-        <Header onClose={onClose} subtitle="no steps captured" />
+        <Header onClose={onClose} subtitle="no steps captured" problemTitle={problemTitle} />
         <pre className="panel p-3 font-mono text-xs whitespace-pre-wrap">
           {trace.error || "The tracer returned no steps for this program."}
         </pre>
@@ -132,6 +132,7 @@ export function TracePlayer({
       <Header
         onClose={onClose}
         subtitle={`step ${index + 1} of ${total} · ${step.function}() · line ${step.line}`}
+        problemTitle={problemTitle}
       />
 
       {/* Controls */}
@@ -198,10 +199,7 @@ export function TracePlayer({
               key={s}
               type="button"
               onClick={() => setSpeed(s)}
-              className={cn(
-                "chip font-mono",
-                speed === s ? "bg-ink text-paper" : "bg-paper",
-              )}
+              className={cn("chip font-mono", speed === s ? "bg-ink text-paper" : "bg-paper")}
             >
               {s}x
             </button>
@@ -246,10 +244,7 @@ export function TracePlayer({
                 key={t}
                 type="button"
                 onClick={() => setTab(t)}
-                className={cn(
-                  "chip",
-                  tab === t ? "bg-ink text-paper" : "bg-paper",
-                )}
+                className={cn("chip", tab === t ? "bg-ink text-paper" : "bg-paper")}
               >
                 {t}
               </button>
@@ -265,6 +260,7 @@ export function TracePlayer({
                 arrays={step.arrays}
                 locals={step.locals}
                 previous={prevStep?.arrays ?? []}
+                accesses={step.array_accesses}
               />
             )}
           </div>
@@ -285,10 +281,26 @@ export function TracePlayer({
   );
 }
 
-function Header({ subtitle, onClose }: { subtitle: string; onClose: () => void }) {
+function Header({
+  subtitle,
+  problemTitle,
+  onClose,
+}: {
+  subtitle: string;
+  problemTitle?: string | undefined;
+  onClose: () => void;
+}) {
   return (
     <div className="flex items-center gap-3 border-b bg-paper px-3 py-2">
       <h2 className="text-sm font-bold">Trace player</h2>
+      {problemTitle && (
+        <span
+          className="chip max-w-[16rem] truncate bg-band font-mono text-[10px]"
+          title={`Trace of: ${problemTitle}`}
+        >
+          {problemTitle}
+        </span>
+      )}
       <span className="font-mono text-xs text-muted-foreground">{subtitle}</span>
       <Button
         size="icon"

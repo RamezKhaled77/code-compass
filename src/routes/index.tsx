@@ -23,11 +23,7 @@ import { VerdictPanel } from "@/components/cp/VerdictPanel";
 import { Button } from "@/components/ui/button";
 import { api, engine, getBackendUrl } from "@/lib/cp-api";
 import { BUILTIN_PROBLEMS } from "@/lib/problems-data";
-import {
-  CUSTOM_PROBLEMS_EVENT,
-  isCustomProblem,
-  loadCustomProblems,
-} from "@/lib/custom-problems";
+import { CUSTOM_PROBLEMS_EVENT, isCustomProblem, loadCustomProblems } from "@/lib/custom-problems";
 import { isTypingTarget } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import type { Problem, SubmissionResponse, TraceResponse } from "@/lib/cp-types";
@@ -76,7 +72,25 @@ int main() {
 };
 
 const DRAFTS_KEY = "cpjudge.drafts";
+const TRACE_SESSION_KEY = "cpjudge.trace-session";
 const LEVELS = ["Easy", "Medium", "Hard"] as const;
+
+type TraceSession = {
+  trace: TraceResponse;
+  source: string;
+  engine: EngineKind;
+  problemTitle: string;
+};
+
+/** Keep the open trace (and the problem it belongs to) across reloads. */
+function storeTraceSession(session: TraceSession | null) {
+  try {
+    if (session) window.sessionStorage.setItem(TRACE_SESSION_KEY, JSON.stringify(session));
+    else window.sessionStorage.removeItem(TRACE_SESSION_KEY);
+  } catch {
+    /* storage full or unavailable — the trace just stays in memory */
+  }
+}
 
 function loadDrafts(): Record<string, string> {
   try {
@@ -91,7 +105,9 @@ function JudgePage() {
   const [customProblems, setCustomProblems] = useState<Problem[]>([]);
   const [problemId, setProblemId] = useState(BUILTIN_PROBLEMS[0]!.id);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
-  const [code, setCode] = useState(() => loadDrafts()[BUILTIN_PROBLEMS[0]!.id] ?? BUILTIN_PROBLEMS[0]!.starter);
+  const [code, setCode] = useState(
+    () => loadDrafts()[BUILTIN_PROBLEMS[0]!.id] ?? BUILTIN_PROBLEMS[0]!.starter,
+  );
   const [traceInput, setTraceInput] = useState(BUILTIN_PROBLEMS[0]!.tests?.[0]?.input ?? "");
   const [expectedOutput, setExpectedOutput] = useState("");
   const [submission, setSubmission] = useState<SubmissionResponse | null>(null);
@@ -99,6 +115,7 @@ function JudgePage() {
   const [trace, setTrace] = useState<TraceResponse | null>(null);
   const [traceEngine, setTraceEngine] = useState<EngineKind>("browser");
   const [tracedSource, setTracedSource] = useState("");
+  const [traceProblemTitle, setTraceProblemTitle] = useState("");
   const [running, setRunning] = useState(false);
   const [tracing, setTracing] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -186,12 +203,32 @@ function JudgePage() {
 
   useEffect(refreshBackend, []);
 
+  // Restore the last trace after a reload so the player keeps telling the
+  // user which problem it belongs to (and the steps themselves survive).
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(TRACE_SESSION_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Partial<TraceSession>;
+      if (saved.trace?.steps?.length && typeof saved.source === "string") {
+        setTrace(saved.trace as TraceResponse);
+        setTracedSource(saved.source);
+        setTraceEngine(saved.engine ?? "browser");
+        setTraceProblemTitle(saved.problemTitle ?? "");
+      }
+    } catch {
+      /* corrupted session entry — start clean */
+    }
+  }, []);
+
   const selectProblem = useCallback(
     (p: Problem) => {
       setProblemId(p.id);
       setCode(drafts[p.id] ?? p.starter);
       setSubmission(null);
       setTrace(null);
+      setTraceProblemTitle("");
+      storeTraceSession(null);
       setExpectedOutput("");
       if (p.id === PLAYGROUND.id) {
         // Custom mode starts from a blank stdin box the user owns.
@@ -208,6 +245,23 @@ function JudgePage() {
       }
     },
     [drafts],
+  );
+
+  /** Never silently degrade: surface the failure and mark the backend down. */
+  const handleEngineFailure = useCallback(
+    (err: unknown) => {
+      const message = (err as Error).message;
+      if (connected) {
+        setConnected(false);
+        toast.error("Real backend unreachable — nothing was run", {
+          description: `${message}. Reconnect it under Backend, or re-run to use the approximate browser engine.`,
+          duration: 9000,
+        });
+      } else {
+        toast.error(message);
+      }
+    },
+    [connected],
   );
 
   const run = useCallback(async () => {
@@ -247,24 +301,16 @@ function JudgePage() {
     } finally {
       setRunning(false);
     }
-  }, [problem, running, isPlayground, expectedOutput, traceInput, code, connected]);
-
-  /** Never silently degrade: surface the failure and mark the backend down. */
-  const handleEngineFailure = useCallback(
-    (err: unknown) => {
-      const message = (err as Error).message;
-      if (connected) {
-        setConnected(false);
-        toast.error("Real backend unreachable — nothing was run", {
-          description: `${message}. Reconnect it under Backend, or re-run to use the approximate browser engine.`,
-          duration: 9000,
-        });
-      } else {
-        toast.error(message);
-      }
-    },
-    [connected],
-  );
+  }, [
+    problem,
+    running,
+    isPlayground,
+    expectedOutput,
+    traceInput,
+    code,
+    connected,
+    handleEngineFailure,
+  ]);
 
   const visualize = useCallback(async () => {
     if (tracing) return;
@@ -279,11 +325,16 @@ function JudgePage() {
         });
         setSubmissionEngine(used);
         setTrace(null);
+        setTraceProblemTitle("");
+        storeTraceSession(null);
         toast.error("Compile error — see the verdict panel");
       } else {
+        const title = problem?.title ?? "";
         setTracedSource(code);
         setTrace(result);
         setTraceEngine(used);
+        setTraceProblemTitle(title);
+        storeTraceSession({ trace: result, source: code, engine: used, problemTitle: title });
         if (result.error) toast.warning(result.error);
       }
     } catch (err) {
@@ -291,8 +342,7 @@ function JudgePage() {
     } finally {
       setTracing(false);
     }
-  }, [tracing, code, traceInput, connected, handleEngineFailure]);
-
+  }, [tracing, code, traceInput, connected, problem, handleEngineFailure]);
 
   const copyCode = useCallback(async () => {
     try {
@@ -415,9 +465,7 @@ function JudgePage() {
             </span>
             <div className="leading-4">
               <div className="font-display text-sm font-bold">CP Judge</div>
-              <div className="text-[10px] text-muted-foreground">
-                &amp; Visual Tracer · C++
-              </div>
+              <div className="text-[10px] text-muted-foreground">&amp; Visual Tracer · C++</div>
             </div>
           </div>
           <nav className="ml-auto flex items-center gap-2 text-xs">
@@ -456,8 +504,8 @@ function JudgePage() {
             Judge it. Then watch it run.
           </h1>
           <p className="mx-auto mt-2 max-w-2xl text-sm text-muted-foreground">
-            Paste C++, get a verdict against real test cases, then replay execution
-            line by line — variables, recursion frames and array state included.
+            Paste C++, get a verdict against real test cases, then replay execution line by line —
+            variables, recursion frames and array state included.
           </p>
         </section>
 
@@ -465,12 +513,12 @@ function JudgePage() {
           <div className="panel-raised flex flex-wrap items-center gap-2 bg-band p-3 text-xs">
             <Terminal className="size-4 shrink-0" />
             <span>
-              Running on the built-in browser engine — Run and Visualize work right
-              now, no setup. It covers the C++ subset these problems use. For real{" "}
-              <code className="font-mono">g++</code> +{" "}
-              <code className="font-mono">gdb</code> on arbitrary code, start the
-              FastAPI backend in <code className="font-mono">backend/</code> and
-              connect it under <strong>Backend</strong>.
+              Running on the built-in browser engine — Run and Visualize work right now, no setup.
+              It covers the C++ subset these problems use. For real{" "}
+              <code className="font-mono">g++</code> + <code className="font-mono">gdb</code> on
+              arbitrary code, start the FastAPI backend in{" "}
+              <code className="font-mono">backend/</code> and connect it under{" "}
+              <strong>Backend</strong>.
             </span>
           </div>
         )}
@@ -481,9 +529,7 @@ function JudgePage() {
             <div className="panel-raised overflow-hidden">
               <div className="flex items-center gap-2 border-b bg-band px-3 py-2 font-display text-xs font-bold">
                 Problems
-                <kbd className="chip ml-auto bg-paper font-mono text-[9px] font-normal">
-                  J / K
-                </kbd>
+                <kbd className="chip ml-auto bg-paper font-mono text-[9px] font-normal">J / K</kbd>
               </div>
               <ul>{renderProblemButton(PLAYGROUND)}</ul>
 
@@ -493,24 +539,17 @@ function JudgePage() {
                   <div key={level} className="border-t">
                     <button
                       type="button"
-                      onClick={() =>
-                        setOpenLevels((prev) => ({ ...prev, [level]: !open }))
-                      }
+                      onClick={() => setOpenLevels((prev) => ({ ...prev, [level]: !open }))}
                       aria-expanded={open}
                       className="flex w-full items-center gap-2 bg-band px-3 py-1.5 text-left"
                     >
                       <ChevronDown
-                        className={cn(
-                          "size-3.5 transition-transform",
-                          !open && "-rotate-90",
-                        )}
+                        className={cn("size-3.5 transition-transform", !open && "-rotate-90")}
                       />
                       <span className="font-display text-[11px] font-bold uppercase tracking-wide">
                         {level}
                       </span>
-                      <span className="chip ml-auto bg-paper text-[9px]">
-                        {items.length}
-                      </span>
+                      <span className="chip ml-auto bg-paper text-[9px]">{items.length}</span>
                     </button>
                     {open && <ul className="border-t">{items.map(renderProblemButton)}</ul>}
                   </div>
@@ -521,9 +560,7 @@ function JudgePage() {
             {problem && (
               <div className="panel-raised space-y-2 p-3">
                 <h2 className="font-display text-sm font-bold">{problem.title}</h2>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {problem.statement}
-                </p>
+                <p className="text-xs leading-5 text-muted-foreground">{problem.statement}</p>
                 <div className="flex gap-1.5 font-mono">
                   <span className="chip bg-band">{problem.difficulty}</span>
                   <span className="chip bg-band">{problem.time_limit_ms} ms</span>
@@ -533,10 +570,7 @@ function JudgePage() {
             )}
 
             <div className="panel-raised space-y-2 p-3">
-              <label
-                htmlFor="trace-input"
-                className="font-display text-xs font-bold"
-              >
+              <label htmlFor="trace-input" className="font-display text-xs font-bold">
                 {isPlayground ? "Custom input (stdin)" : "Visualization input"}
               </label>
               <p className="text-[11px] text-muted-foreground">
@@ -607,11 +641,7 @@ function JudgePage() {
                     title="Copy code (C)"
                     onClick={copyCode}
                   >
-                    {copied ? (
-                      <Check className="size-4" />
-                    ) : (
-                      <Copy className="size-4" />
-                    )}
+                    {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
                     {copied ? "Copied" : "Copy"}
                   </Button>
                   <Button
@@ -669,7 +699,12 @@ function JudgePage() {
                 <TracePlayer
                   trace={trace}
                   source={tracedSource}
-                  onClose={() => setTrace(null)}
+                  problemTitle={traceProblemTitle}
+                  onClose={() => {
+                    setTrace(null);
+                    setTraceProblemTitle("");
+                    storeTraceSession(null);
+                  }}
                 />
               </div>
             )}

@@ -46,10 +46,20 @@ export interface TraceFrame {
   line: number | null;
 }
 
+export interface TraceArrayAccess {
+  array: string;
+  index: number;
+  expr: string;
+}
+
 export interface TraceArray {
   name: string;
   type: string;
   values: (string | number)[];
+  /** False for non-index-addressable containers (map/set/stack/queue). */
+  indexable?: boolean;
+  /** Parallel to values; present for maps so the UI can render key→value. */
+  keys?: (string | number)[];
 }
 
 export interface TraceStep {
@@ -59,6 +69,8 @@ export interface TraceStep {
   locals: TraceLocal[];
   stack: TraceFrame[];
   arrays: TraceArray[];
+  /** Which container slots this line reads/writes, e.g. a[i] → {array:"a", index:3, expr:"i"}. */
+  array_accesses?: TraceArrayAccess[];
 }
 
 export interface TraceResponse {
