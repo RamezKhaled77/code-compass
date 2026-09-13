@@ -134,8 +134,11 @@ python3 -m pytest -m "not slow"    # skip the slow security probes (network isol
   Docker (`--network none` actually blocking an outbound connection, and a
   700 MB allocation actually getting OOM-killed by the 256 MB cap). Exclude
   them in a quick dev loop, but a full check must run them.
-- One test is `xfail(strict=True)`: the local-mode double gate
-  (`CPJUDGE_SANDBOX=local` should refuse to run without an explicit
-  `ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true` opt-in). That gate is **not
-  implemented yet**; the strict xfail turns green the moment it lands.
+- The local-mode double gate is implemented in `app/sandbox.py`
+  (`_ensure_local_allowed`): `CPJUDGE_SANDBOX=local` only engages when
+  `ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true` is also set; without it every
+  sandboxed operation (compile, run, trace) is refused with a `503`, and with
+  it a loud warning banner is logged at startup. The corresponding test
+  (`test_local_mode_refuses_without_explicit_opt_in`) was promoted from a
+  strict xfail to a real green test when the gate landed.
 

@@ -125,6 +125,24 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 @app.on_event("startup")
 def _startup() -> None:
     store.init_db()
+    # Loud, unmistakable banner whenever local (non-Docker) execution is armed.
+    from .sandbox import LOCAL_EXEC_ALLOW, MODE
+    if MODE == "local":
+        if LOCAL_EXEC_ALLOW:
+            bar = "!" * 78
+            for line in (
+                "!!  UNSANDBOXED LOCAL EXECUTION IS ENABLED",
+                "!!  CPJUDGE_SANDBOX=local + ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true",
+                "!!  Untrusted C++ will be compiled and run DIRECTLY ON THIS HOST",
+                "!!  (rlimits only, no container). Use ONLY on a disposable machine.",
+            ):
+                logger.warning("%s\n%s\n%s", bar, line, bar)
+        else:
+            logger.warning(
+                "CPJUDGE_SANDBOX=local is set but ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true "
+                "is not; all sandboxed operations will be refused with 503 "
+                "(Docker is required for sandboxed execution)."
+            )
 
 
 class SubmissionIn(BaseModel):
@@ -297,7 +315,10 @@ async def api_trace(payload: TraceIn):
                         "steps": [], "truncated": False, "stdout": ""}
 
             steps = max(1, min(payload.max_steps, MAX_TRACE_STEPS))
-            trace = await asyncio.to_thread(trace_binary, ws, payload.input, steps)
+            try:
+                trace = await asyncio.to_thread(trace_binary, ws, payload.input, steps)
+            except SandboxError as exc:
+                raise HTTPException(503, str(exc)) from exc
             trace.setdefault("steps", [])
             trace.setdefault("truncated", False)
             trace["compiler_output"] = compiler_output

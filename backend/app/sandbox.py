@@ -19,6 +19,13 @@ MAX_OUTPUT_BYTES = 256 * 1024
 # the host with rlimits instead of a container; it exists only for environments
 # where the Docker daemon is unavailable (CI sandboxes, some dev machines).
 MODE = os.environ.get("CPJUDGE_SANDBOX", "docker")
+# Local mode is a double gate: it only engages when BOTH
+# CPJUDGE_SANDBOX=local AND ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true are set.
+# Without the explicit opt-in, every sandboxed operation refuses with 503 —
+# nothing is ever executed on the host silently.
+LOCAL_EXEC_ALLOW = os.environ.get(
+    "ALLOW_UNSANDBOXED_LOCAL_EXECUTION", ""
+).strip().lower() == "true"
 LOCAL_PYTHON = os.environ.get("CPJUDGE_PYTHON", "python3")
 TRACE_RUNNER = os.environ.get(
     "CPJUDGE_TRACE_RUNNER",
@@ -38,7 +45,13 @@ def _rlimits(memory_mb: int):
         except (ValueError, OSError):
             pass
         try:
-            resource.setrlimit(resource.RLIMIT_NPROC, (1024, 1024))
+            soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
+            # Never lower NPROC below what this user already runs with — a
+            # lower cap makes g++'s cc1plus/vfork chain fail with EAGAIN
+            # ("Resource temporarily unavailable") on busy hosts.
+            if soft != resource.RLIM_INFINITY:
+                target = min(max(1024, soft), hard if hard != resource.RLIM_INFINITY else max(1024, soft))
+                resource.setrlimit(resource.RLIMIT_NPROC, (target, target))
         except (ValueError, OSError):
             pass
         try:
@@ -65,6 +78,22 @@ def _local(workdir: str, args: list[str], memory_mb: int, timeout: int,
 
 class SandboxError(RuntimeError):
     pass
+
+
+LOCAL_GATE_MSG = (
+    "Sandboxed execution is unavailable: Docker is required "
+    "(CPJUDGE_SANDBOX=local needs an explicit ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true opt-in)"
+)
+
+
+def _ensure_local_allowed() -> None:
+    """Second gate for local mode: refuse unless the opt-in env var is set.
+
+    Called by every sandboxed operation (compile, run, trace) so local mode can
+    never silently execute arbitrary code on the host.
+    """
+    if MODE == "local" and not LOCAL_EXEC_ALLOW:
+        raise SandboxError(LOCAL_GATE_MSG)
 
 
 @dataclass
@@ -135,6 +164,7 @@ class Workspace:
 
 def compile_cpp(ws: Workspace) -> tuple[bool, str]:
     """Returns (ok, compiler_stderr)."""
+    _ensure_local_allowed()
     try:
         if MODE == "local":
             proc = _local(
@@ -163,6 +193,7 @@ def compile_cpp(ws: Workspace) -> tuple[bool, str]:
 def run_binary(ws: Workspace, stdin_data: str, time_limit_s: float,
                memory_mb: int) -> RunResult:
     hard = max(1, int(time_limit_s) + 1)
+    _ensure_local_allowed()
     try:
         if MODE == "local":
             proc = _local(
@@ -183,6 +214,12 @@ def run_binary(ws: Workspace, stdin_data: str, time_limit_s: float,
             )
     except subprocess.TimeoutExpired:
         return RunResult(-1, "", "", True, False)
+    except FileNotFoundError as exc:  # docker binary missing at run time
+        # Same structured 503 path as the compile step: a disappearing Docker
+        # binary between compile and run must not surface as a raw 500.
+        raise SandboxError(
+            "Sandboxed execution is unavailable: Docker is required"
+        ) from exc
 
     stdout, trunc = _clip(proc.stdout)
     stderr, _ = _clip(proc.stderr)
@@ -194,6 +231,7 @@ def run_binary(ws: Workspace, stdin_data: str, time_limit_s: float,
 def trace_binary(ws: Workspace, stdin_data: str, max_steps: int,
                  memory_mb: int = 512,
                  timeout_s: int = int(os.environ.get("CPJUDGE_TRACE_TIMEOUT", "120"))) -> dict:
+    _ensure_local_allowed()
     ws.write("input.txt", stdin_data)
     try:
         if MODE == "local":
@@ -216,6 +254,10 @@ def trace_binary(ws: Workspace, stdin_data: str, max_steps: int,
     except subprocess.TimeoutExpired:
         return {"steps": [], "truncated": True, "stdout": "",
                 "error": "Tracing timed out."}
+    except FileNotFoundError as exc:  # docker binary missing at trace time
+        raise SandboxError(
+            "Sandboxed execution is unavailable: Docker is required"
+        ) from exc
 
 
     raw, _ = _clip(proc.stdout)

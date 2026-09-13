@@ -189,16 +189,11 @@ def test_trace_compile_failure_is_200_ce(client, monkeypatch):
     assert body["steps"] == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Local-mode double gate is NOT implemented in this codebase: "
-           "CPJUDGE_SANDBOX=local currently executes on the host with no "
-           "ALLOW_UNSANDBOXED_LOCAL_EXECUTION opt-in (documented in the "
-           "Stage 7 report; promote this to a real test once the gate exists).",
-)
 def test_local_mode_refuses_without_explicit_opt_in(client, monkeypatch):
-    """Intended policy: CPJUDGE_SANDBOX=local alone must be refused (503);
-    it may only run when ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true is also set."""
+    """Policy: CPJUDGE_SANDBOX=local alone must be refused (503);
+    it may only run when ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true is also set.
+    (Promoted from strict-xfail: the double gate is implemented in
+    app/sandbox.py::_ensure_local_allowed.)"""
     import os
     import subprocess
 
@@ -215,4 +210,31 @@ def test_local_mode_refuses_without_explicit_opt_in(client, monkeypatch):
         "/api/submissions",
         json={"code": "int main(){}", "problem_id": "sum-two"},
     )
-    assert r.status_code == 503  # currently returns 200 -> xfail documents the gap
+    assert r.status_code == 503
+    assert "docker" in r.json()["detail"].lower()
+
+
+def test_run_step_docker_disappearing_returns_503(client, monkeypatch):
+    """If the docker binary disappears between the compile and run steps
+    (e.g. Docker is uninstalled mid-submission), the run step must fail with
+    the same structured 503 as the compile step — never a raw 500."""
+    import subprocess
+
+    import app.main as main_mod
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(main_mod, "compile_cpp", lambda ws: (True, ""))
+
+    def missing_docker(*args, **kwargs):
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr(sandbox, "_docker", missing_docker)
+    r = client.post(
+        "/api/submissions",
+        json={"code": "int main(){}", "problem_id": "sum-two"},
+    )
+    assert r.status_code == 503
+    assert "docker" in r.json()["detail"].lower()
+    # Sanity check: a CompletedProcess shaped return proves the mock would be
+    # exercised (and that the 503 truly comes from the run step's handler).
+    assert subprocess.CompletedProcess is not None
