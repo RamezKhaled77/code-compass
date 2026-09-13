@@ -113,6 +113,9 @@ function JudgePage() {
   const [submission, setSubmission] = useState<SubmissionResponse | null>(null);
   const [submissionEngine, setSubmissionEngine] = useState<EngineKind>("browser");
   const [trace, setTrace] = useState<TraceResponse | null>(null);
+  // What the most recent Visualize actually printed, kept even after the trace
+  // player is closed so the sidebar output never falls back to a stale judge run.
+  const [traceOutput, setTraceOutput] = useState<string | null>(null);
   const [traceEngine, setTraceEngine] = useState<EngineKind>("browser");
   const [tracedSource, setTracedSource] = useState("");
   const [traceProblemTitle, setTraceProblemTitle] = useState("");
@@ -129,6 +132,19 @@ function JudgePage() {
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const isPlayground = problemId === PLAYGROUND.id;
+
+  // The "Visualization input" box we currently render is the single source of
+  // truth for the stdin that gets sent on Run / Visualize. Read it straight from
+  // the (controlled) <textarea> at the moment the request fires so whatever is
+  // visible in the box right now is exactly what's sent — whether the user just
+  // edited it or left it at the default. This makes the value immune to any
+  // stale-closure / capture-time staleness on the handler. `traceInput` is still
+  // the keystroke-synced state mirror, kept as a fallback (e.g. before the node
+  // is mounted / during SSR).
+  const getVisualizationInput = useCallback(
+    () => inputRef.current?.value ?? traceInput,
+    [traceInput],
+  );
 
   // User-authored problems (localStorage) live alongside the built-in ones.
   useEffect(() => {
@@ -162,12 +178,16 @@ function JudgePage() {
   );
 
   // Output of the last run, so the user can see what their program actually printed.
+  // Prefer what the most recent *traced* run printed (its stdout): the trace ran
+  // with the current "Visualization input", so judging the box's effect by a stale
+  // judge result here would make Visualize look like it ignored the box.
   const programOutput = useMemo(() => {
+    if (traceOutput !== null) return traceOutput;
     if (!submission) return null;
     const first = submission.results.find((r) => !r.hidden) ?? submission.results[0];
     if (submission.verdict === "CE") return submission.compiler_output;
     return first?.actual ?? "";
-  }, [submission]);
+  }, [submission, traceOutput]);
 
   // Persist every keystroke as a draft for the current problem so code
   // survives problem switches and page reloads.
@@ -215,6 +235,7 @@ function JudgePage() {
         setTracedSource(saved.source);
         setTraceEngine(saved.engine ?? "browser");
         setTraceProblemTitle(saved.problemTitle ?? "");
+        setTraceOutput(saved.trace.stdout ?? "");
       }
     } catch {
       /* corrupted session entry — start clean */
@@ -227,6 +248,7 @@ function JudgePage() {
       setCode(drafts[p.id] ?? p.starter);
       setSubmission(null);
       setTrace(null);
+      setTraceOutput(null);
       setTraceProblemTitle("");
       storeTraceSession(null);
       setExpectedOutput("");
@@ -268,6 +290,9 @@ function JudgePage() {
     if (!problem || running) return;
     setRunning(true);
     setSubmission(null);
+    // The output panel shows the latest action's result: a Run supersedes any
+    // previous trace, so drop it here regardless of the run's outcome.
+    setTraceOutput(null);
     try {
       if (isPlayground) {
         // Custom code: one test from the user's own input. The browser engine
@@ -275,7 +300,7 @@ function JudgePage() {
         const expected = expectedOutput;
         const synthetic: Problem = {
           ...PLAYGROUND,
-          tests: [{ input: traceInput, expected }],
+          tests: [{ input: getVisualizationInput(), expected }],
         };
         const { result, engine: used } = await engine.submit(code, synthetic, false);
         // No expected output given → the goal is "does it run", so WA becomes AC.
@@ -288,11 +313,22 @@ function JudgePage() {
         setSubmission(result);
         setSubmissionEngine(used);
       } else {
-        // Custom problems can now be judged through the real backend too;
-        // engine.submit() will pass starter/tests inline when the problem id
-        // starts with "custom-".
-        const useBackend = connected;
-        const { result, engine: used } = await engine.submit(code, problem, useBackend);
+        // Run uses the Visualization input on real problems too, so the panel
+        // always reflects exactly what's in the box. Submitted as a synthetic
+        // inline (custom-) problem: the backend refuses inline tests for its
+        // built-in ids, but accepts them under a custom- id — same g++/sandbox
+        // path either way. There is no expected output for an arbitrary typed
+        // input, so this is judged as "does it run" (WA becomes AC).
+        const synthetic: Problem = {
+          ...problem,
+          id: `custom-${problem.id}-stdin-run`,
+          tests: [{ input: getVisualizationInput(), expected: "" }],
+        };
+        const { result, engine: used } = await engine.submit(code, synthetic, connected);
+        for (const r of result.results) {
+          if (r.status === "WA") r.status = "AC";
+        }
+        if (result.verdict === "WA") result.verdict = "AC";
         setSubmission(result);
         setSubmissionEngine(used);
       }
@@ -306,17 +342,19 @@ function JudgePage() {
     running,
     isPlayground,
     expectedOutput,
-    traceInput,
     code,
     connected,
     handleEngineFailure,
+    getVisualizationInput,
   ]);
 
   const visualize = useCallback(async () => {
     if (tracing) return;
     setTracing(true);
     try {
-      const { result, engine: used } = await engine.trace(code, traceInput, connected);
+      // Send the box's live content — never a captured/stale copy of state.
+      const stdin = getVisualizationInput();
+      const { result, engine: used } = await engine.trace(code, stdin, connected);
       if (result.verdict === "CE") {
         setSubmission({
           verdict: "CE",
@@ -325,6 +363,7 @@ function JudgePage() {
         });
         setSubmissionEngine(used);
         setTrace(null);
+        setTraceOutput(null);
         setTraceProblemTitle("");
         storeTraceSession(null);
         toast.error("Compile error — see the verdict panel");
@@ -334,6 +373,7 @@ function JudgePage() {
         setTrace(result);
         setTraceEngine(used);
         setTraceProblemTitle(title);
+        setTraceOutput(result.stdout ?? "");
         storeTraceSession({ trace: result, source: code, engine: used, problemTitle: title });
         if (result.error) toast.warning(result.error);
       }
@@ -342,7 +382,7 @@ function JudgePage() {
     } finally {
       setTracing(false);
     }
-  }, [tracing, code, traceInput, connected, problem, handleEngineFailure]);
+  }, [tracing, code, connected, problem, handleEngineFailure, getVisualizationInput]);
 
   const copyCode = useCallback(async () => {
     try {
