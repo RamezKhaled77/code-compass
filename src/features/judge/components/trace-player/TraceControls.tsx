@@ -8,6 +8,7 @@ import {
   SkipForward,
 } from "lucide-react";
 
+import { ActiveProblemBackground } from "@/features/judge/components/problem-sidebar/ActiveProblemBackground";
 import { TRACE_SPEEDS } from "@/features/judge/components/trace-player/constants";
 import { Button } from "@/shared/components/ui/button";
 import { cn } from "@/shared/utils";
@@ -74,8 +75,14 @@ export function TraceControls({
             key={option}
             type="button"
             onClick={() => onSpeedChange(option)}
-            className={cn("chip font-mono", speed === option ? "bg-ink text-paper" : "bg-paper")}
+            className={cn(
+              "chip relative isolate cursor-pointer font-mono",
+              speed === option ? "text-paper" : "bg-paper",
+            )}
           >
+            {speed === option && (
+              <ActiveProblemBackground layoutId="trace-speed-active" className="bg-ink" />
+            )}
             {option}x
           </button>
         ))}

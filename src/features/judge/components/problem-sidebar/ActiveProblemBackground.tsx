@@ -7,18 +7,28 @@ import {
   activeBackgroundTransition,
   reducedActiveBackgroundTransition,
 } from "@/shared/components/animation/variants";
+import { cn } from "@/shared/utils";
 
-export function ActiveProblemBackground() {
+export function ActiveProblemBackground({
+  layoutId = "active-problem-background",
+  className,
+}: {
+  layoutId?: string;
+  className?: string;
+}) {
   const shouldReduceMotion = useReducedMotion();
 
   return (
     <Motion
       as="span"
-      layoutId="active-problem-background"
+      layoutId={layoutId}
       transition={
         shouldReduceMotion ? reducedActiveBackgroundTransition : activeBackgroundTransition
       }
-      className="pointer-events-none absolute inset-0 -z-10 rounded-[inherit] bg-primary/12"
+      className={cn(
+        "pointer-events-none absolute inset-0 -z-10 rounded-[inherit] bg-primary/12",
+        className,
+      )}
       aria-hidden="true"
     />
   );

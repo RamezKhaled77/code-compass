@@ -1,3 +1,4 @@
+import { ActiveProblemBackground } from "@/features/judge/components/problem-sidebar/ActiveProblemBackground";
 import { CallStackPanel } from "@/features/judge/components/trace-player/CallStackPanel";
 import { DataStructuresPanel } from "@/features/judge/components/trace-player/DataStructuresPanel";
 import { VariablesPanel } from "@/features/judge/components/trace-player/VariablesPanel";
@@ -25,8 +26,14 @@ export function TraceStatePanels({
             key={option}
             type="button"
             onClick={() => onTabChange(option)}
-            className={cn("chip", tab === option ? "bg-ink text-paper" : "bg-paper")}
+            className={cn(
+              "chip relative isolate cursor-pointer",
+              tab === option ? "text-paper" : "bg-paper",
+            )}
           >
+            {tab === option && (
+              <ActiveProblemBackground layoutId="trace-state-tab-active" className="bg-ink" />
+            )}
             {option}
           </button>
         ))}
