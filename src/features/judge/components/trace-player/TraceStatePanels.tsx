@@ -19,7 +19,7 @@ export function TraceStatePanels({
   onTabChange: (tab: TracePlayerTab) => void;
 }) {
   return (
-    <div className="flex h-[24rem] min-h-0 flex-col sm:h-[28rem]">
+    <div className="flex h-[24rem] min-h-0 min-w-0 flex-col sm:h-[28rem]">
       <div className="flex gap-1 border-b bg-band px-2 py-1.5">
         {TRACE_TABS.map((option) => (
           <button

@@ -164,7 +164,7 @@ export function TracePlayerContainer({
         </div>
       )}
 
-      <div className="grid gap-0 lg:grid-cols-[1.1fr_1fr]">
+      <div className="grid gap-0 lg:grid-cols-[1.6fr_1fr]">
         <TraceSource lines={lines} activeLine={step.line} lineRef={lineRef} sourceRef={sourceRef} />
         <TraceStatePanels step={step} previousStep={previousStep} tab={tab} onTabChange={setTab} />
       </div>

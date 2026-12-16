@@ -43,7 +43,7 @@ export function WorkspaceContainer({
   onVisualize: () => void;
 }) {
   return (
-    <section className="space-y-4">
+    <section className="min-w-0 space-y-4">
       <CodeEditorPanel
         code={code}
         copied={copied}
