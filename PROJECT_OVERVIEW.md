@@ -15,8 +15,8 @@ interpreter. There is also a browser-interpreter fallback for zero-setup use,
 but it is always labeled as approximate — never mistaken for the real path.
 
 > Reference: `backend/README.md`, `backend/app/*.py`, `backend/runner/*`,
-> `src/lib/*.ts`, `src/components/cp/*.tsx`. The root `README.md` is the
-> original product brief (Lovable era) and is partially stale — see §5.
+> `src/features/*`, `src/services/api.ts`, `src/shared/*`. The root `README.md` is
+> the original product brief (Lovable era) and is partially stale — see §5.
 
 ---
 
@@ -27,23 +27,31 @@ There are **two execution engines**, chosen per request:
 | Engine | What actually runs | Truthfulness |
 | --- | --- | --- |
 | **Docker backend** (default, production) | Real `g++` (compile), real binary run, real `gdb` (trace) — all inside a throwaway, network-less, resource-limited container | Exact |
-| **Browser fallback** (`src/lib/cpp-interpreter.ts`) | A custom tree-walking interpreter in JavaScript for a C++ subset | Approximate |
+| **Browser fallback** (`src/shared/lib/cpp-interpreter.ts`) | A custom tree-walking interpreter in JavaScript for a C++ subset | Approximate |
 
-**How the engine is selected.** The frontend keeps a backend base URL in
-`localStorage` (`cpjudge.backend-url`, set via the **Backend** dialog). If a
-URL is configured and reachable, `engine.submit` / `engine.trace`
-(`src/lib/cp-api.ts`) use the real backend; otherwise they fall back to the
-browser interpreter. `EngineBadge` (`src/components/cp/EngineBadge.tsx`)
-displays which engine produced a given result ("Verified via real backend" vs
-"Approximate — browser engine"). A result's `engine` (`"backend"` / `"browser"`)
-is stored with the trace so the badge survives a reload.
+**How the engine is selected.** By default the browser calls the **same-origin
+`/api` proxy**: `next.config.ts` rewrites `/api/:path*` to
+`${process.env.BACKEND_URL ?? "http://localhost:8000"}/api/:path*` on the Next
+server (`BACKEND_URL` is a server-side env var). The **Backend** dialog can
+instead store a direct backend base URL in `localStorage`
+(`cpjudge.backend-url`) so the browser talks to FastAPI directly (CORS is then
+governed by `CPJUDGE_ALLOW_ORIGINS`, default `*`); clearing it returns to the
+same-origin proxy. `src/features/judge/api.ts` exposes `api` (built on
+`src/services/api.ts`) and `engine.submit` / `engine.trace`, which use the
+backend when it is healthy (proxy or override) and fall back to the browser
+interpreter otherwise. `EngineBadge`
+(`src/features/judge/components/EngineBadge.tsx`) displays which engine produced
+a given result ("Verified via real backend" vs "Approximate — browser engine").
+A result's `engine` (`"backend"` / `"browser"`) is stored with the trace so the
+badge survives a reload.
 
 **Custom problems.** Authored on the `/problems` page and stored in the
-browser's `localStorage` (`src/lib/custom-problems.ts`), with ids prefixed
-`custom-`. When a backend is connected, custom problems are judged/traced
-through the **same** backend path by passing starter + test cases inline in the
-submission body (`api.submit(code, id, starter, tests)`); when no backend is
-connected, they run on the browser engine.
+browser's `localStorage` (`src/shared/lib/custom-problems.ts`), with ids prefixed
+`custom-`. When the backend path is available (same-origin proxy or direct
+override), custom problems are judged/traced through the **same** backend path
+by passing starter + test cases inline in the submission body
+(`api.submit(code, id, starter, tests)`); otherwise they run on the browser
+engine.
 
 The backend is a FastAPI app that shells out to the host Docker daemon,
 maintaining an in-process asyncio concurrency semaphore (default 2) so
@@ -138,7 +146,7 @@ step recording `step`, `line`, `function`, `locals`, `stack`, `arrays`, and
   `indexable: bool` and, for maps, a parallel `keys` array (gdb prints
   `[key] = value`; the runner splits it back out). The frontend renders maps as
   key→value and suppresses numeric index labels for sets/stacks/queues
-  (`TracePanels.tsx::DataStructuresPanel`).
+  (`src/features/judge/components/trace-player/DataStructuresPanel.tsx`).
 - **Index-access highlighting** — for each step the runner emits
   `array_accesses: [{array, index, expr}]` by matching in-scope indexable
   containers on the current source line and safely evaluating the subscript
@@ -200,11 +208,12 @@ users never discover them via a rejected run.
 - Local (unsandboxed) mode, while implemented and tested, is only appropriate
   on a disposable machine.
 
-**Uncommitted changes at the time of writing:** the working tree is clean of
-tracked changes on `main` at `5478866`, but there is an untracked
-`backend/tests/__pycache__/` directory (pytest bytecode-cache artifact from
-running the test suite). It is not source and carries no changes, but it is
-untracked rather than gitignored.
+**Uncommitted changes at the time of writing (snapshot, not current truth):**
+the working tree was clean of tracked changes on `main` at `5478866`, with an
+untracked `backend/tests/__pycache__/` directory (pytest bytecode-cache artifact
+from running the test suite). That hash describes only the moment this note was
+written; the current tree also contains the uncommitted Next.js frontend
+migration and related changes — check `git status` for current state.
 
 ---
 

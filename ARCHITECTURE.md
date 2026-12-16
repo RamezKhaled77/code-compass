@@ -23,11 +23,10 @@ security model. Written from the current code, not from the original brief.
 ### Frontend (`src/`)
 | Piece | Package |
 | --- | --- |
-| Language / JS runtime | TypeScript 5.8, React 19.2 |
-| Build / dev server | Vite 8.1.5, `@vitejs/plugin-react` |
-| SSR app framework | TanStack Start 1.168.32 (router-plugin 1.168.23), TanStack Router 1.170.18, TanStack Query 5.101.1 |
-| Code editor | `@monaco-editor/react` 4.7.0 (lazy-loaded) |
-| Styling / UI primitives | Tailwind CSS 4.2.1 (`@tailwindcss/vite`), Radix UI primitives, `class-variance-authority`, `tw-animate-css` |
+| Language / runtime | TypeScript 5.8, React 19.2 |
+| App framework / dev server | Next.js 16.5.1 (App Router, `next.config.ts`) |
+| Styling / UI primitives | Tailwind CSS 4.2.1 via `@tailwindcss/postcss` 4.3.5 (`postcss.config.mjs`), Radix UI primitives, `class-variance-authority`, `tw-animate-css`, shadcn/ui components (`components.json`, RSC mode) |
+| Code editor | `@monaco-editor/react` 4.7.0 |
 | Toasts | `sonner` 2.0.7 |
 | Icons | `lucide-react` 0.575.0 |
 | Validation | `zod` 3.24.2 |
@@ -40,10 +39,11 @@ security model. Written from the current code, not from the original brief.
 code-compass/
 ├── AGENTS.md                     project/agent operating notes (no git-history rewrites)
 ├── README.md                     ORIGINAL Lovable-era product brief (partially stale, see PROJECT_OVERVIEW §5)
-├── package.json / bunfig.toml    frontend manifest (bun package manager), install policy
-├── vite.config.ts                Vite + TanStack Start + React + Tailwind plugin wiring
+├── package.json / pnpm-lock.yaml frontend manifest + scripts (pnpm package manager)
+├── next.config.ts                Next.js config; /api/:path* rewrite to BACKEND_URL ?? http://localhost:8000
+├── postcss.config.mjs            Tailwind v4 via @tailwindcss/postcss
 ├── tsconfig.json                 strict TS settings; path alias "@/*" → "./src/*"
-├── components.json / eslint.config.js / .prettier*    tooling config
+├── components.json / eslint.config.js / .prettier*    tooling config (shadcn RSC; eslint-config-next)
 └── backend/
     ├── requirements*.txt         runtime (fastapi/uvicorn/pydantic) + dev (pytest/httpx) deps
     ├── pytest.ini                testpaths; `docker` and `slow` markers
@@ -67,41 +67,51 @@ code-compass/
         ├── test_tracer.py        gdb tracer semantics (recursion, shadows, maps, indexes)
         └── test_sandbox_isolation.py   slow security probes (network none, OOM)
 src/
-├── server.ts / start.ts / router.ts / routeTree.gen.ts   TanStack Start SSR entry & routing
-├── styles.css                    global styles
-└── components/
-    ├── ui/                       ~40 shadcn-style Radix primitives (button, dialog, tabs, …)
-    └── cp/                       domain components:
-        ├── CodeEditor.tsx / MonacoEditor.tsx      editor + light/dark toggle (localStorage)
-        ├── TracePlayer.tsx                       scrubber + step playback + keyboard controls
-        ├── TracePanels.tsx                       Variables / Call stack / Data Structures panels
-        ├── VerdictPanel.tsx / VerdictBadge.tsx   judge results + per-test rows + WA diff
-        ├── EngineBadge.tsx                       "Verified via real backend" vs "Approximate"
-        ├── BackendDialog.tsx                     base-URL config (localStorage)
-        └── ShortcutsDialog.tsx                   the "?" keyboard-shortcut sheet
-└── lib/
-    ├── cp-api.ts                 fetch wrapper + engine facade + ApiError (friendly fallback)
-    ├── cp-types.ts               shared TS types (Verdict, TraceStep, TraceArray, …)
-    ├── cpp-interpreter.ts        the in-browser C++ interpreter (Judge + Trace fallback)
-    ├── custom-problems.ts        localStorage CRUD + import/export for problem authoring
-    ├── shortcuts.ts              keyboard-shortcut table
-    ├── problems-data.ts          built-in problem data mirrored for offline/listing
-    ├── error-capture.ts / error-page.ts   SSR error wrapper
+├── app/                          Next.js App Router (thin shells only)
+│   ├── layout.tsx / globals.css  root layout + global styles/fonts
+│   ├── page.tsx                  / — renders JudgeContainer via features/judge
+│   ├── problems/page.tsx         /problems — renders ProblemsContainer via features/problems
+│   └── error.tsx / global-error.tsx / not-found.tsx   route error / 404 states
+├── features/
+│   ├── judge/                    judging + tracing feature
+│   │   ├── api.ts                typed API client + engine facade (backend vs browser)
+│   │   ├── hooks/useJudge.ts     judge/trace state, backend health check, persistence, shortcuts
+│   │   ├── components/           JudgeContainer + problem-sidebar/, trace-player/,
+│   │   │                         verdict-panel/, workspace/, BackendDialog, EngineBadge, ...
+│   │   ├── constants.ts / problems-data.ts / shortcuts.ts / types.ts / utils.ts
+│   │   └── index.ts              public surface (JudgeContainer)
+│   └── problems/                 custom-problem authoring feature
+│       ├── hooks/useProblemAuthor.ts
+│       ├── components/           ProblemsContainer + problem-editor/, saved-problems/
+│       ├── constants.ts / utils.ts
+│       └── index.ts              public surface (ProblemsContainer)
+├── services/
+│   └── api.ts                    base fetch wrapper, ApiError, backend URL resolution
+└── shared/
+    ├── components/
+    │   ├── ui/                   ~40 shadcn-style Radix primitives (button, dialog, tabs, …)
+    │   ├── code-editor/          CodeEditorContainer / MonacoEditor + theme toggle
+    │   └── error/ErrorFallback.tsx
+    ├── hooks/use-mobile.tsx
+    ├── lib/
+    │   ├── cpp-interpreter.ts    in-browser C++ interpreter (Judge + Trace fallback)
+    │   └── custom-problems.ts    localStorage CRUD + import/export for problem authoring
+    ├── types/cp.ts               shared TS types (Verdict, TraceStep, TraceArray, …)
     └── utils.ts                  class-name + small helpers
-└── routes/
-    ├── index.tsx                 judging page (engine selection, verdicts, trace launch)
-    └── problems.tsx              custom-problem author page (limits shown upfront)
+```
+
 ---
 
 ## 3. Request flows
 
 ### Judge — end-to-end
-1. **Frontend** (`routes/index.tsx`) requests a problem and reads the user's
-   code from the Monaco editor.
-2. **Engine selection** (`lib/cp-api.ts::engine.submit`): if a backend URL is
-   configured + reachable, go to step 3; otherwise the **browser interpreter**
-   (`cpp-interpreter.ts::judgeCode`) runs the code in JS and returns a
-   `SubmissionResponse` — code never leaves the tab.
+1. **Frontend** (`src/app/page.tsx` → `src/features/judge/components/JudgeContainer.tsx`)
+   requests a problem and reads the user's code from the Monaco editor.
+2. **Engine selection** (`src/features/judge/api.ts::engine.submit`): if the
+   backend path is healthy (same-origin `/api` proxy or `cpjudge.backend-url`
+   localStorage override), go to step 3; otherwise the **browser interpreter**
+   (`src/shared/lib/cpp-interpreter.ts::judgeCode`) runs the code in JS and
+   returns a `SubmissionResponse` — code never leaves the tab.
 3. **POST /api/submissions** `{code, problem_id, starter?, tests?}`. Pydantic
    validates shape (422). For `custom-*` problems, `_validate_custom_tests`
    enforces count/size/range caps (400) **before** any compilation.
@@ -117,12 +127,14 @@ src/
    non-AC becomes the overall verdict.
 7. **Response** — HTTP 200 `{verdict, compiler_output, results[]}`; hidden
    tests have their `input`/`expected`/`actual` masked to `null`.
-8. **Frontend** renders `VerdictPanel` (verdict badge, pass count, per-test
-   rows, WA diff) plus an `EngineBadge` showing which engine ran it.
+8. **Frontend** renders the verdict panel (`verdict-panel/VerdictPanelContainer.tsx`:
+   verdict badge, pass count, per-test rows, WA diff) plus an `EngineBadge`
+   showing which engine ran it.
 
 ### Trace — end-to-end
-1. **Frontend** collects code + input (`lib/cp-api.ts::engine.trace`); engine
-   selection as above — browser fallback uses `cpp-interpreter.ts::traceCode`.
+1. **Frontend** collects code + input (`src/features/judge/api.ts::engine.trace`);
+   engine selection as above — browser fallback uses
+   `src/shared/lib/cpp-interpreter.ts::traceCode`.
 2. **POST /api/trace** `{code, input, max_steps}` (clamped to
    `CPJUDGE_MAX_STEPS`).
 3. Handler compiles as in the judge flow (compile error → `verdict:"CE"`), then
@@ -139,7 +151,8 @@ src/
 5. **Response** — HTTP 200 `TraceResponse` (`steps[]`, `truncated`, `stdout`,
    `source`, `compiler_output`).
 6. **Frontend** stores the trace (+ `source` + `engine` + `problemTitle`) in
-   `sessionStorage` for reload persistence, then `TracePlayer` renders it:
+   `sessionStorage` for reload persistence, then `TracePlayerContainer`
+   (`src/features/judge/components/trace-player/`) renders it:
    scrubber/playback, source highlighting, Variables/Call Stack/Data Structures
    tabs. `DataStructuresPanel` highlights the exact accessed index and renders
    maps/sets/stacks properly from `indexable`/`keys`.
@@ -167,7 +180,7 @@ src/
 Every non-2xx is `{"detail": "..."}` (422's detail is FastAPI's array form).
 See `PROJECT_OVERVIEW.md §4` for the full status-code table.
 
-### Trace step shape (`lib/cp-types.ts`)
+### Trace step shape (`src/shared/types/cp.ts`)
 ```ts
 step = {
   step: number; line: number; function: string;
@@ -202,4 +215,3 @@ On top of the container: the API shells to the host daemon with exactly these
 flags, deletes the `Workspace` temp dir after every request, and every trace
 runs inside the same sandbox (the trace_runner is not trusted on the host). No
 compile, run, or trace ever happens on the host in Docker mode.
-```

@@ -179,17 +179,19 @@ Please scaffold the repository with this structure, set up the Docker sandbox fi
 
 these images for references of ui / layout theme that I want it
 
-## Built with TanStack Start
+## Built with Next.js
 
-This project uses TanStack Start for the framework, TanStack Router for routing, and Tailwind CSS for styling. It's configured to be independent of any particular platform.
+This project uses Next.js 16 (App Router) with React 19 for the frontend and Tailwind CSS v4 for styling. The API is a FastAPI service under `backend/`; see `RUN_LOCALLY.md` for backend setup, sandbox-image requirements, and the `BACKEND_URL` proxy option.
 
 ## Development
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+Prefer working locally? You need Node.js 20+ — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating). The repo uses pnpm (`pnpm-lock.yaml`); run `corepack enable` first if pnpm is not installed.
 
 ```sh
 git clone <this-repository-url>
 cd <repository-name>
-npm i
-npm run dev
+pnpm install
+pnpm dev
 ```
+
+The Next.js dev server runs at `http://localhost:3000` and proxies `/api/*` to the backend (`http://localhost:8000` by default, configurable with the server-side `BACKEND_URL` env var).

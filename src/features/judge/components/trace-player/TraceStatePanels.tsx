@@ -1,0 +1,50 @@
+import { CallStackPanel } from "@/features/judge/components/trace-player/CallStackPanel";
+import { DataStructuresPanel } from "@/features/judge/components/trace-player/DataStructuresPanel";
+import { VariablesPanel } from "@/features/judge/components/trace-player/VariablesPanel";
+import { TRACE_TABS } from "@/features/judge/components/trace-player/constants";
+import type { TracePlayerTab } from "@/features/judge/components/trace-player/types";
+import type { TraceStep } from "@/shared/types/cp";
+import { cn } from "@/shared/utils";
+
+export function TraceStatePanels({
+  step,
+  previousStep,
+  tab,
+  onTabChange,
+}: {
+  step: TraceStep;
+  previousStep: TraceStep | undefined;
+  tab: TracePlayerTab;
+  onTabChange: (tab: TracePlayerTab) => void;
+}) {
+  return (
+    <div className="flex min-h-[20rem] flex-col">
+      <div className="flex gap-1 border-b bg-band px-2 py-1.5">
+        {TRACE_TABS.map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => onTabChange(option)}
+            className={cn("chip", tab === option ? "bg-ink text-paper" : "bg-paper")}
+          >
+            {option}
+          </button>
+        ))}
+      </div>
+      <div className="flex-1 overflow-auto p-3">
+        {tab === "Variables" && (
+          <VariablesPanel locals={step.locals} previous={previousStep?.locals ?? []} />
+        )}
+        {tab === "Call Stack" && <CallStackPanel stack={step.stack} />}
+        {tab === "Data Structures" && (
+          <DataStructuresPanel
+            arrays={step.arrays}
+            locals={step.locals}
+            previous={previousStep?.arrays ?? []}
+            accesses={step.array_accesses}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

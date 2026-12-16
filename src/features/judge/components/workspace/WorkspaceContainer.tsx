@@ -1,0 +1,75 @@
+import { CodeEditorPanel } from "@/features/judge/components/workspace/CodeEditorPanel";
+import { TraceSection } from "@/features/judge/components/workspace/TraceSection";
+import { VerdictSection } from "@/features/judge/components/workspace/VerdictSection";
+import type { EngineKind } from "@/features/judge/types";
+import type { SubmissionResponse, TraceResponse } from "@/shared/types/cp";
+
+// Composes the code editor, current trace, and latest verdict for the judge workspace.
+export function WorkspaceContainer({
+  code,
+  connected,
+  copied,
+  running,
+  submission,
+  submissionEngine,
+  trace,
+  traceEngine,
+  traceProblemTitle,
+  tracedSource,
+  tracing,
+  onCloseTrace,
+  onCodeChange,
+  onCopy,
+  onReset,
+  onRun,
+  onVisualize,
+}: {
+  code: string;
+  connected: boolean;
+  copied: boolean;
+  running: boolean;
+  submission: SubmissionResponse | null;
+  submissionEngine: EngineKind;
+  trace: TraceResponse | null;
+  traceEngine: EngineKind;
+  traceProblemTitle: string;
+  tracedSource: string;
+  tracing: boolean;
+  onCloseTrace: () => void;
+  onCodeChange: (value: string) => void;
+  onCopy: () => void;
+  onReset: () => void;
+  onRun: () => void;
+  onVisualize: () => void;
+}) {
+  return (
+    <section className="space-y-4">
+      <CodeEditorPanel
+        code={code}
+        copied={copied}
+        running={running}
+        tracing={tracing}
+        onCodeChange={onCodeChange}
+        onCopy={onCopy}
+        onReset={onReset}
+        onRun={onRun}
+        onVisualize={onVisualize}
+      />
+      {trace && (
+        <TraceSection
+          trace={trace}
+          engine={traceEngine}
+          source={tracedSource}
+          problemTitle={traceProblemTitle}
+          onClose={onCloseTrace}
+        />
+      )}
+      <VerdictSection
+        connected={connected}
+        running={running}
+        submission={submission}
+        submissionEngine={submissionEngine}
+      />
+    </section>
+  );
+}

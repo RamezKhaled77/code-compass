@@ -8,10 +8,10 @@ root unless noted.
 | Tool | Version | Where it's pinned |
 | --- | --- | --- |
 | Python | 3.12+ (tested on 3.12.3) | `backend/Dockerfile.api` uses `python:3.12-slim` |
-| Node.js | 20+ (tested on 26.8.1) | Vite 8 / TanStack Start |
+| Node.js | 20+ (tested on 26.8.1) | Next.js 16 (`package.json`) |
 | Docker | 20+ (tested on 29.1.3) | `backend/requirements` + `sandbox.py` |
 | g++ | 13.x host, **only needed for local/unsandboxed mode** | not used on the host in normal mode |
-| Package manager | `bun` (root `bunfig.toml` + `bun.lock`) or `npm` (`package-lock.json`) | — |
+| Package manager | `pnpm` (`pnpm-lock.yaml` is the only lockfile; run `corepack enable` if pnpm is missing) | — |
 
 Backend Python deps (`backend/requirements.txt`): `fastapi==0.115.6`,
 `uvicorn[standard]==0.34.0`, `pydantic==2.10.4`.
@@ -64,20 +64,31 @@ required"**. Never use this mode on a machine with untrusted data.
 ## Start the frontend
 
 ```bash
-# one-time install
-bun install        # or: npm install
+# if pnpm is not installed
+corepack enable
 
-# local dev server (Vite + TanStack Start)
-bun run dev        # or: npx vite dev
+# one-time install (delete node_modules first if it was installed with bun/npm)
+pnpm install
 
-# production build + preview
-bun run build && bun run preview
+# Next.js dev server (default http://localhost:3000)
+pnpm dev
+
+# production build + production server
+pnpm build && pnpm start
 ```
 
-**Connect it to the backend:** open the app, click **Backend**, paste the API
-base URL (e.g. `http://localhost:8000`) and *Save & test*. The URL is stored in
-`localStorage` (`cpjudge.backend-url`) in this browser only. For a production
-deploy set `CPJUDGE_ALLOW_ORIGINS` to your frontend origin (default `*`).
+**Connect it to the backend:** by default the frontend uses a **same-origin
+proxy** — `next.config.ts` rewrites `/api/:path*` to
+`${process.env.BACKEND_URL ?? "http://localhost:8000"}/api/:path*`. `BACKEND_URL`
+is a server-side env var for the Next server (leave it unset to use
+`http://localhost:8000`).
+
+To connect the browser **directly** to FastAPI instead, open the app, click
+**Backend**, paste the API base URL (e.g. `http://localhost:8000`) and *Save &
+test*. The override is stored in `localStorage` (`cpjudge.backend-url`) in this
+browser only; leave it empty to return to the same-origin proxy. Direct mode is
+subject to FastAPI CORS — set `CPJUDGE_ALLOW_ORIGINS` to your frontend origin
+(default `*`).
 
 ---
 
