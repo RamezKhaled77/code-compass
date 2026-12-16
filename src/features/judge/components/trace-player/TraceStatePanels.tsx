@@ -27,8 +27,10 @@ export function TraceStatePanels({
             type="button"
             onClick={() => onTabChange(option)}
             className={cn(
-              "chip relative isolate cursor-pointer",
-              tab === option ? "text-paper" : "bg-paper",
+              "chip relative isolate cursor-pointer transition-colors motion-reduce:transition-none",
+              tab === option
+                ? "text-paper"
+                : "bg-paper hover:border-primary/50 hover:bg-primary/10 hover:text-primary",
             )}
           >
             {tab === option && (

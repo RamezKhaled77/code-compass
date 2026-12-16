@@ -76,8 +76,10 @@ export function TraceControls({
             type="button"
             onClick={() => onSpeedChange(option)}
             className={cn(
-              "chip relative isolate cursor-pointer font-mono",
-              speed === option ? "text-paper" : "bg-paper",
+              "chip relative isolate cursor-pointer font-mono transition-colors motion-reduce:transition-none",
+              speed === option
+                ? "text-paper"
+                : "bg-paper hover:border-primary/50 hover:bg-primary/10 hover:text-primary",
             )}
           >
             {speed === option && (
