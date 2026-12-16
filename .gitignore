@@ -33,3 +33,11 @@ dist-ssr
 
 # OpenCode local tool config
 opencode.json
+
+# Local AI tooling / skill installs
+.agent/
+.agents/
+.opencode/
+.impeccable/
+AGENTS.md
+test_api.py
