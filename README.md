@@ -134,8 +134,6 @@ python -m pytest tests/test_judge_logic.py::test_name -q   # single test
 code-compass/
 ├── AGENTS.md                     local agent operating notes (gitignored; no git-history rewrites)
 ├── README.md                     this consolidated front door (setup, architecture, API contract, troubleshooting)
-├── PROJECT_OVERVIEW.md           current state, verification, test coverage, known gaps
-├── ISSUES_AND_FIXES.md           bug/fix institutional memory
 ├── package.json / pnpm-lock.yaml frontend manifest + scripts (pnpm package manager)
 ├── next.config.ts                Next.js config; /api/:path* rewrite to BACKEND_URL ?? http://localhost:8000
 ├── postcss.config.mjs            Tailwind v4 via @tailwindcss/postcss
@@ -238,7 +236,7 @@ src/
 | `/api/submissions` | POST | `{code, problem_id, starter?, tests?}` | `{verdict, compiler_output, results[]}` |
 | `/api/trace` | POST | `{code, input, max_steps}` | `{steps[], truncated, stdout, error?, source, compiler_output}` |
 
-**Error body shape.** Every non-2xx is `{"detail": "..."}` (422's detail is FastAPI's array form). Failing verdicts (WA/CE/TLE/RE) are never errors: they are **HTTP 200** with the verdict in the body. See `PROJECT_OVERVIEW.md` §4 for the full status-code table (400/404/413/422/500/503).
+**Error body shape.** Every non-2xx is `{"detail": "..."}` (422's detail is FastAPI's array form). Failing verdicts (WA/CE/TLE/RE) are never errors: they are **HTTP 200** with the verdict in the body. Other statuses in use: 400 (bad request / invalid custom tests), 404 (unknown problem), 413 (body too large), 422 (Pydantic validation), 500 (unexpected server error), 503 (sandbox unavailable).
 
 ### Trace step shape (`src/shared/types/cp.ts`)
 
@@ -289,6 +287,4 @@ On top of the container: the API shells to the host daemon with exactly these fl
 
 ## Further reading
 
-- [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md) — current state, verification status, test coverage, and known gaps.
-- [`ISSUES_AND_FIXES.md`](ISSUES_AND_FIXES.md) — bug/fix institutional memory.
-- [`backend/README.md`](backend/README.md) — backend-focused notes and API examples (some verification details are older; trust the code/config where they disagree).
+- [`backend/README.md`](backend/README.md) — backend-focused notes and API examples (some verification details are older; trust the code/config and this README where they disagree).
