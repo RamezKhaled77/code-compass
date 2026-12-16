@@ -14,9 +14,9 @@ This is a **real** execution engine (g++ + GDB inside Docker), not a toy
 interpreter. There is also a browser-interpreter fallback for zero-setup use,
 but it is always labeled as approximate — never mistaken for the real path.
 
-> Reference: `backend/README.md`, `backend/app/*.py`, `backend/runner/*`,
-> `src/features/*`, `src/services/api.ts`, `src/shared/*`. The root `README.md` is
-> the original product brief (Lovable era) and is partially stale — see §5.
+> Reference: `README.md` (setup, architecture, API contract, troubleshooting),
+> `backend/README.md`, `backend/app/*.py`, `backend/runner/*`, `src/features/*`,
+> `src/services/api.ts`, `src/shared/*`.
 
 ---
 
@@ -200,20 +200,18 @@ users never discover them via a rejected run.
   runs in, so the frontend **cannot** distinguish "real Docker" from "local
   unsandboxed" results. `EngineBadge` therefore says only "Verified via real
   backend", and its tooltip states sandboxing is enforced backend-side.
-- The root `README.md` is the **original Lovable-era product brief** and is
-  partially stale — it still hedges "Node.js (Express) or Python (FastAPI) —
-  pick FastAPI" and says "3-5 built-in problems". The real code settles these:
-  it's FastAPI, with **13 built-in problems**. Trust `backend/README.md` and
-  the code over the root README where they disagree.
+- The root `README.md` is now the consolidated front door (setup, architecture,
+  API contract, troubleshooting). `backend/README.md` still contains older
+  verification notes (e.g. "all 5 seeded problems", pre-Docker verification) —
+  trust the current code, this overview, and the root `README.md` where they
+  disagree.
 - Local (unsandboxed) mode, while implemented and tested, is only appropriate
   on a disposable machine.
 
-**Uncommitted changes at the time of writing (snapshot, not current truth):**
-the working tree was clean of tracked changes on `main` at `5478866`, with an
-untracked `backend/tests/__pycache__/` directory (pytest bytecode-cache artifact
-from running the test suite). That hash describes only the moment this note was
-written; the current tree also contains the uncommitted Next.js frontend
-migration and related changes — check `git status` for current state.
+**Working-tree snapshot:** after the Next.js/pnpm migration commit (`89e260c`
+on `feat/nextjs-migration`) the tracked working tree was clean; check
+`git status` for current changes. Pytest may leave an untracked
+`backend/tests/__pycache__/` directory (pytest bytecode cache, not source).
 
 ---
 

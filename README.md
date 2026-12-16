@@ -1,197 +1,294 @@
 # Code Compass
 
-Project: CP Judge & Visual Tracer (C++)
+**CP Judge & Visual Tracer for C++.** Code Compass lets competitive programmers judge C++ solutions against test cases (`AC` / `WA` / `TLE` / `RE` / `CE`) and trace execution step by step in an interactive player (current line, locals, call stack including recursion, arrays/vectors and index accesses). It is a real execution engine, not a toy interpreter: submissions compile with `g++` and run/trace under `gdb` inside a throwaway, resource-limited Docker container. Custom problems can be authored in the browser, and a built-in approximate JavaScript interpreter (`src/shared/lib/cpp-interpreter.ts`) keeps judge/trace usable without a backend (always labeled "Approximate — browser engine").
 
-Build a web app for competitive programmers and problem solvers. The user pastes C++ code for a problem, and the app does two things:
+## Tech stack
 
-Judge mode: runs the code against test cases and tells the user if the solution is correct (Accepted / Wrong Answer / Time Limit Exceeded / Runtime Error / Compile Error).
+- **Frontend** (`src/`): Next.js 16.5.1 (App Router) + React 19 + TypeScript 5.8; Tailwind CSS v4 via `@tailwindcss/postcss` (`postcss.config.mjs`); shadcn/ui + Radix primitives (`components.json`, RSC mode); Monaco editor via `@monaco-editor/react`.
+- **Backend** (`backend/`): FastAPI 0.115.6 + uvicorn 0.34.0 + Pydantic 2.10.4; SQLite storage via Python's stdlib `sqlite3` (`backend/cpjudge.db`).
+- **Execution / tracing**: the `cpjudge-runner` Docker sandbox image (`backend/runner/`) with `g++` (`-std=c++17 -g -O0 -fno-omit-frame-pointer`), `gdb` in MI mode, and `python3` + `pygdbmi` 0.11.0.0.
+- **Package manager**: pnpm — `pnpm-lock.yaml` is the only lockfile; run `corepack enable` if pnpm is not installed.
+- **Tests**: pytest 9.1.1 + httpx 0.28.1 (`backend/requirements-dev.txt`).
 
-Trace mode: runs the code step-by-step and visualizes execution — variable changes, the call stack (including recursion), and data structures (arrays, vectors, pointers) — like a debugger built for learning, not just running.
+## Quick start
 
-This is a real execution engine, not a toy interpreter. Compile real C++ with g++, execute it, and extract state using GDB. Do not simulate or fake execution.
+### Prerequisites
 
-Tech stack
+- Node.js 20+
+- pnpm (`corepack enable`)
+- Python 3.12+
+- Docker engine/Desktop running (Linux containers; Docker 20+)
+- Host `g++` only for the optional local/unsandboxed backend mode
 
-Frontend: React + Vite, Monaco Editor (the VS Code editor component) for the code input.
+### 1. Build the sandbox image (once)
 
-Backend: Node.js (Express) or Python (FastAPI) — pick FastAPI, since Python has mature GDB scripting via pygdbmi.
-
-Sandbox/runner: Docker. Every submission compiles and runs inside a short-lived, resource-limited container.
-
-Compiler: g++ with -g -O0 -fno-omit-frame-pointer (debug symbols on, no optimization, so line numbers and variables map cleanly to source).
-
-Tracer: GDB in Machine Interface mode (gdb --interpreter=mi2), driven via pygdbmi, stepping line-by-line and dumping locals, call stack, and memory at each step.
-
-Job handling: a simple queue (in-process asyncio queue is fine for MVP; Redis/BullMQ later if needed) since compiling and stepping aren't instant.
-
-Storage: SQLite for MVP (problems, test cases, submissions). No need for a heavier DB yet.
-
-Core user flow
-
-User opens the app, sees a code editor (pre-filled with a simple starter template) and an input box for a problem (or picks from a small built-in problem list).
-
-User pastes/writes C++ code and clicks Run.
-
-Backend compiles the code in an isolated Docker container.
-
-Compile error → show the raw compiler error, stop here.
-
-If compiled successfully, backend runs the binary against each test case's stdin, compares actual vs expected stdout.
-
-Show verdict per test case: Accepted, Wrong Answer (with diff of expected vs actual), Time Limit Exceeded, Runtime Error (with signal/exit code).
-
-User clicks Visualize (using the first test case's input, or a custom input they type in).
-
-Backend re-runs the same binary under GDB MI, stepping through execution, capturing a full trace as JSON: for each step, the current line number, local variables and their values, the call stack (function names + line at each frame), and any array/vector contents in scope.
-
-Frontend renders this trace as an interactive player:
-
-Step forward / back / play / pause controls, plus a scrubber.
-
-Current line highlighted in a read-only code view.
-
-Variables panel showing current values, highlighting what just changed.
-
-Call stack panel showing the frame stack growing/shrinking (this is what makes recursion visible — e.g. factorial or Fibonacci recursion should visibly show frames stacking up and popping off).
-
-Arrays/vectors shown as a row of boxes with indices, updating live as the trace steps forward, with index pointers (like i, j) shown under the relevant box when a variable references that index.
-
-Judge details
-
-Each "problem" has: a name/description, one or more test cases (stdin + expected stdout), and time/memory limits (defaults: 2s, 256MB).
-
-Ship the MVP with 3-5 built-in sample problems covering different skill levels (e.g. "Sum of two numbers", "Reverse an array", "Fibonacci with recursion", "Binary search", "Two-sum with a hashmap") so the app is usable without needing a problem-authoring UI yet.
-
-Comparison should trim trailing whitespace/newlines per line but otherwise be exact.
-
-Verdicts: AC (Accepted), WA (Wrong Answer), TLE (Time Limit Exceeded), RE (Runtime Error), CE (Compile Error).
-
-On WA, show a simple side-by-side diff of expected vs actual output for the failing test case.
-
-Tracer details (the hard, valuable part)
-
-Compile with debug symbols (-g -O0).
-
-Launch under gdb --interpreter=mi2, drive it programmatically (Python pygdbmi recommended) doing the equivalent of repeated step/next commands.
-
-At each step, capture:
-
-Current source line number and function name.
-
-Local variables in the current frame (name, type, value) — use GDB's -var-create/-var-list-children or info locals equivalents.
-
-Full call stack (-stack-list-frames), so recursive calls show as multiple stacked frames.
-
-For arrays, std::vector, and raw pointers into arrays: resolve and include their contents as a list of values (GDB has built-in STL pretty-printers — use them; don't hand-roll STL introspection).
-
-Cap the trace: if the program has more than, say, 2000 steps, cut off and tell the user the trace was truncated (protects against infinite loops or huge inputs during trace mode — use a smaller input for tracing than for judging if needed, and let the user provide a custom small input specifically for visualization).
-
-Output the whole trace as a single JSON array up front (don't stream step-by-step from the backend — capture everything server-side once, send it as one payload, and let the frontend "player" step through it locally). This keeps the frontend simple and the playback instant/scrubbable.
-
-Example trace step shape:
-
-{
-  "step": 4,
-  "line": 12,
-  "function": "fib",
-  "locals": [{ "name": "n", "type": "int", "value": "3" }],
-  "stack": [
-    { "function": "fib", "line": 12 },
-    { "function": "fib", "line": 12 },
-    { "function": "main", "line": 20 }
-  ],
-  "arrays": [
-    { "name": "memo", "type": "int[10]", "values": [0, 1, 1, -1, -1, -1, -1, -1, -1, -1] }
-  ]
-}
-
-
-Sandboxing & security (do not skip this)
-
-The app compiles and runs arbitrary user-submitted C++. Treat every submission as hostile.
-
-Run compilation and execution inside a Docker container per submission, not on the host.
-
-No network access inside the container (--network none).
-
-Hard memory limit (e.g. --memory=256m) and CPU limit (--cpus=1).
-
-Wall-clock timeout on both compile and run steps (e.g. timeout 10s for compile, timeout 2s/limit-defined for run) — kill and report TLE if exceeded.
-
-Run the compiled binary as a non-root, unprivileged user inside the container.
-
-Limit output size (a program that prints gigabytes of output should be killed, not buffered into memory).
-
-Destroy the container after each run; don't reuse containers across submissions.
-
-For GDB tracing, apply the same sandboxing — GDB is also running arbitrary code under the hood.
-
-API endpoints (backend)
-
-POST /api/submissions — body: { code, problem_id } → compiles, runs against all test cases, returns verdicts.
-
-POST /api/trace — body: { code, input } → compiles, runs under GDB, returns the full trace JSON.
-
-GET /api/problems — list built-in problems.
-
-GET /api/problems/:id — problem detail + test cases (public ones only, not hidden edge cases if any).
-
-Frontend pages/components
-
-Editor page: Monaco editor, problem picker/description panel, "Run" and "Visualize" buttons, verdict panel below.
-
-Trace player (shown after clicking Visualize): split view — code on the left with current line highlighted, right side has tabs/panels for Variables, Call Stack, and Data Structures. Playback controls (step back, step forward, play/pause, speed, scrubber) below or above.
-
-Keep it clean and functional over decorative — this is a tool, prioritize clarity of state over visual flourish.
-
-Build order (please build in this order, MVP first)
-
-Project scaffold: React frontend + FastAPI backend, basic "hello world" round trip.
-
-Docker sandbox: an endpoint that compiles and runs a fixed hello-world C++ snippet safely, returns stdout. Prove the sandbox works before anything else.
-
-Judge: extend to accept arbitrary user code + a problem's test cases, return verdicts (AC/WA/TLE/RE/CE). Add the 3-5 built-in problems.
-
-Tracer backend: get GDB MI stepping working end-to-end for one simple non-recursive program (e.g. a loop summing an array), producing the JSON trace shape above. Test this thoroughly before building UI for it.
-
-Trace player UI: step controls, current-line highlight, variables panel, using the JSON from step 4.
-
-Call stack panel: extend the UI to show the frame stack, and test specifically with a recursive problem (factorial/Fibonacci) to confirm stacking/unstacking renders correctly.
-
-Data structure panel: array/vector visualization as boxes with index pointers.
-
-Polish: loading states, error handling for compile/runtime errors surfaced clearly in the UI, responsive layout.
-
-Stretch goals (only after the above is solid): user accounts, problem authoring UI, sharing a trace via link, support for more languages, editorial/hints, submission history.
-
-Non-goals for now
-
-No support for languages other than C++.
-
-No multi-user judging/leaderboards/contests.
-
-No mobile app — responsive web is enough.
-
-No custom problem upload UI yet — built-in problems only for MVP.
-
-Please scaffold the repository with this structure, set up the Docker sandbox first and prove it works with a trivial compile+run before building anything else, and confirm the GDB tracing approach works on a simple test program before building the trace UI around it.
-
-
-these images for references of ui / layout theme that I want it
-
-## Built with Next.js
-
-This project uses Next.js 16 (App Router) with React 19 for the frontend and Tailwind CSS v4 for styling. The API is a FastAPI service under `backend/`; see `RUN_LOCALLY.md` for backend setup, sandbox-image requirements, and the `BACKEND_URL` proxy option.
-
-## Development
-
-Prefer working locally? You need Node.js 20+ — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating). The repo uses pnpm (`pnpm-lock.yaml`); run `corepack enable` first if pnpm is not installed.
-
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-pnpm install
-pnpm dev
+```bash
+# from repo root
+docker build -t cpjudge-runner ./backend/runner
 ```
 
-The Next.js dev server runs at `http://localhost:3000` and proxies `/api/*` to the backend (`http://localhost:8000` by default, configurable with the server-side `BACKEND_URL` env var).
+`cpjudge-runner` must exist or every compile/run/trace returns 503. The runner bakes `backend/runner/trace_runner.py` into the image at build time — rebuild it after changing anything under `backend/runner/` (see Troubleshooting).
+
+### 2. Start the backend
+
+```bash
+cd backend
+python -m venv .venv
+# Linux/macOS: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+
+- Health check: `http://localhost:8000/api/health` → `{"ok":true}`.
+- SQLite DB `backend/cpjudge.db` is created automatically on first boot.
+- Docker must be running so the backend can start `cpjudge-runner` containers for judging/tracing.
+
+#### Local / unsandboxed dev mode (optional, double-gated)
+
+**Disables the sandbox.** Runs `g++`/`gdb` directly on the host with rlimits only. Only for environments with no Docker daemon (CI sandboxes, some dev machines). Set **both** env vars:
+
+```bash
+CPJUDGE_SANDBOX=local ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true \
+  uvicorn app.main:app --port 8000
+```
+
+Without the opt-in, the app starts but refuses all compile/run/trace with **503 "Sandboxed execution is unavailable: Docker is required"**. When armed, a loud `!!!!` warning banner is logged at startup. Never use this mode on a machine with untrusted data.
+
+### 3. Start the frontend
+
+```bash
+# from repo root
+pnpm install     # delete node_modules first if it was previously installed with bun/npm
+pnpm dev         # http://localhost:3000
+```
+
+Production:
+
+```bash
+pnpm build
+pnpm start
+```
+
+Other scripts: `pnpm lint`, `pnpm format`; typecheck has no script — run `pnpm exec tsc --noEmit`.
+
+## Backend connection
+
+By default the frontend uses a **same-origin proxy**: the browser calls `/api/...` and `next.config.ts` rewrites `/api/:path*` to `${process.env.BACKEND_URL ?? "http://localhost:8000"}/api/:path*` on the Next server. `BACKEND_URL` is a server-side env var for the Next server (leave it unset to use `http://localhost:8000`). With the backend on port 8000, no Backend dialog setup is needed.
+
+To connect the browser **directly** to FastAPI instead, open the app, click **Backend**, paste the API base URL (e.g. `http://localhost:8000`) and *Save & test*. The override is stored in `localStorage` (`cpjudge.backend-url`) in that browser only; requests then go straight from the browser to `${base}${path}`, subject to FastAPI CORS (`CPJUDGE_ALLOW_ORIGINS`, default `*`). Clear the override to return to the same-origin proxy.
+
+Engine selection lives in `src/features/judge/api.ts`: when the backend path is healthy (proxy or direct override), `engine.submit` / `engine.trace` call the API (`engine: "backend"`); otherwise they dynamically import `src/shared/lib/cpp-interpreter.ts` (`engine: "browser"`, approximate). `EngineBadge` shows which engine produced a result.
+
+## Windows / PowerShell notes
+
+- Prerequisites are the same; install examples: `winget install Docker.DockerDesktop`, `winget install OpenJS.NodeJS`, `corepack enable`, Python 3.12+ from python.org. Start Docker Desktop (Linux containers) and wait for "Docker Desktop is running".
+- Chain commands with `;`, not `&&` (e.g. `pnpm build; pnpm start`).
+- Activate the backend venv with `.venv\Scripts\Activate.ps1`; if `python3` is not on PATH, use `python -m pytest` / `python -m venv`.
+- Set env vars with `$env:NAME = "value"`, e.g. `$env:BACKEND_URL = "http://localhost:8000"; pnpm dev`, or `$env:CPJUDGE_SANDBOX = "local"; $env:ALLOW_UNSANDBOXED_LOCAL_EXECUTION = "true"; uvicorn app.main:app --port 8000`.
+- `${PWD}` works in volume mounts.
+
+#### Docker Compose alternative (no local venv)
+
+From `backend/`:
+
+```powershell
+cd D:\code-compass-main\backend
+docker compose up --build
+```
+
+This builds `cpjudge-api` from `Dockerfile.api`, maps `8000:8000`, sets `CPJUDGE_IMAGE=cpjudge-runner`, and mounts `/var/run/docker.sock` and `/tmp` (required so the API container can shell to the host Docker daemon and runner bind mounts resolve). The stock image runs `uvicorn` without `--reload`; restart/rebuild after backend code changes.
+
+#### Manual container alternative (no Compose)
+
+From repo root:
+
+```powershell
+docker run --rm -p 8000:8000 -v //var/run/docker.sock:/var/run/docker.sock -v /tmp:/tmp -e CPJUDGE_IMAGE=cpjudge-runner cpjudge-api
+```
+
+A bare `docker run` without the Docker socket and `/tmp` mounts will return 503 on judging. App code lives at `/srv` (`WORKDIR /srv` in `backend/Dockerfile.api`), not `/app`; mount `/srv` and add `--reload` only if you want live reload.
+
+## Backend tests
+
+Run from `backend/` with the Python venv active:
+
+```bash
+pip install -r requirements-dev.txt     # adds pytest + httpx
+python -m pytest                       # full suite: 62 tests, ~2.5 min
+python -m pytest -m "not docker"       # fast subset: 33 tests, ~1s, no Docker needed
+python -m pytest -m "not slow"         # skip the slow security probes
+python -m pytest tests/test_judge_logic.py::test_name -q   # single test
+```
+
+- 62 tests collected: 33 `not docker`, 29 Docker-marked (2 of them `slow`).
+- Docker-marked tests **skip automatically** (with a reason, not a failure) when the Docker daemon or `cpjudge-runner` image is missing.
+- `conftest.py` points `CPJUDGE_DB` at a temp dir before importing the app, so tests never touch the tracked `backend/cpjudge.db`. Pytest may create untracked `backend/tests/__pycache__/` — do not commit it; `backend/cpjudge.db` and existing `__pycache__/*.pyc` are tracked, so avoid churning them.
+- `cpjudge-api` installs only `requirements.txt` and copies only `app/` (not tests), so run pytest from a local venv rather than the API container.
+
+## Architecture
+
+### Folder structure
+
+```
+code-compass/
+├── AGENTS.md                     local agent operating notes (gitignored; no git-history rewrites)
+├── README.md                     this consolidated front door (setup, architecture, API contract, troubleshooting)
+├── PROJECT_OVERVIEW.md           current state, verification, test coverage, known gaps
+├── ISSUES_AND_FIXES.md           bug/fix institutional memory
+├── package.json / pnpm-lock.yaml frontend manifest + scripts (pnpm package manager)
+├── next.config.ts                Next.js config; /api/:path* rewrite to BACKEND_URL ?? http://localhost:8000
+├── postcss.config.mjs            Tailwind v4 via @tailwindcss/postcss
+├── tsconfig.json                 strict TS settings; path alias "@/*" → "./src/*"
+├── components.json / eslint.config.js / .prettier*    tooling config (shadcn RSC; eslint-config-next)
+└── backend/
+    ├── requirements*.txt         runtime (fastapi/uvicorn/pydantic) + dev (pytest/httpx) deps
+    ├── pytest.ini                testpaths; `docker` and `slow` markers
+    ├── Dockerfile.api            API image (python:3.12-slim + docker.io CLI)
+    ├── docker-compose.yml        run API as a container that shells to the host daemon
+    ├── README.md                 backend-focused notes + API examples
+    ├── app/
+    │   ├── main.py               FastAPI app: routes, middleware, error policy, judge/trace handlers
+    │   ├── problems.py           built-in problems (13) + SQLite schema/seeding + queries
+    │   └── sandbox.py            _docker/_local exec, rlimits, Workspace, compile/run/trace
+    ├── runner/
+    │   ├── Dockerfile            sandbox image (g++ + gdb + python3 + pygdbmi, USER runner)
+    │   └── trace_runner.py       gdb-MI stepper → JSON steps (runs inside the container)
+    ├── cpjudge.db                SQLite datastore (created on first boot)
+    └── tests/
+        ├── conftest.py           throwaway CPJUDGE_DB env + Docker-detection/skip hook
+        ├── helpers.py            request builders + shared C++ snippets
+        ├── test_http_policy.py   status-code contract, body limits, local gate
+        ├── test_judge_logic.py   verdict mapping (sandbox stubbed)
+        ├── test_judge_docker.py  real-Docker judge: 13 built-ins, stdin, masking, TLE/RE
+        ├── test_tracer.py        gdb tracer semantics (recursion, shadows, maps, indexes)
+        └── test_sandbox_isolation.py   slow security probes (network none, OOM)
+src/
+├── app/                          Next.js App Router (thin shells only)
+│   ├── layout.tsx / globals.css  root layout + global styles/fonts
+│   ├── page.tsx                  / — renders JudgeContainer via features/judge
+│   ├── problems/page.tsx         /problems — renders ProblemsContainer via features/problems
+│   └── error.tsx / global-error.tsx / not-found.tsx   route error / 404 states
+├── features/
+│   ├── judge/                    judging + tracing feature
+│   │   ├── api.ts                typed API client + engine facade (backend vs browser)
+│   │   ├── hooks/useJudge.ts     judge/trace state, backend health check, persistence, shortcuts
+│   │   ├── components/           JudgeContainer + problem-sidebar/, trace-player/,
+│   │   │                         verdict-panel/, workspace/, BackendDialog, EngineBadge, ...
+│   │   ├── constants.ts / problems-data.ts / shortcuts.ts / types.ts / utils.ts
+│   │   └── index.ts              public surface (JudgeContainer)
+│   └── problems/                 custom-problem authoring feature
+│       ├── hooks/useProblemAuthor.ts
+│       ├── components/           ProblemsContainer + problem-editor/, saved-problems/
+│       ├── constants.ts / utils.ts
+│       └── index.ts              public surface (ProblemsContainer)
+├── services/
+│   └── api.ts                    base fetch wrapper, ApiError, backend URL resolution
+└── shared/
+    ├── components/
+    │   ├── ui/                   ~40 shadcn-style Radix primitives (button, dialog, tabs, …)
+    │   ├── code-editor/          CodeEditorContainer / MonacoEditor + theme toggle
+    │   └── error/ErrorFallback.tsx
+    ├── hooks/use-mobile.tsx
+    ├── lib/
+    │   ├── cpp-interpreter.ts    in-browser C++ interpreter (Judge + Trace fallback)
+    │   └── custom-problems.ts    localStorage CRUD + import/export for problem authoring
+    ├── types/cp.ts               shared TS types (Verdict, TraceStep, TraceArray, …)
+    └── utils.ts                  class-name + small helpers
+```
+
+### Judge — end-to-end flow
+
+1. **Frontend** (`src/app/page.tsx` → `src/features/judge/components/JudgeContainer.tsx`) requests a problem and reads the user's code from the Monaco editor.
+2. **Engine selection** (`src/features/judge/api.ts::engine.submit`): if the backend path is healthy (same-origin `/api` proxy or `cpjudge.backend-url` localStorage override), go to step 3; otherwise the **browser interpreter** (`src/shared/lib/cpp-interpreter.ts::judgeCode`) runs the code in JS and returns a `SubmissionResponse` — code never leaves the tab.
+3. **POST /api/submissions** `{code, problem_id, starter?, tests?}`. Pydantic validates shape (422). For `custom-*` problems, `_validate_custom_tests` enforces count/size/range caps (400) **before** any compilation.
+4. `main.py::_judge` acquires the asyncio semaphore and creates a `Workspace` (temp dir with `main.cpp`).
+5. **Compile** — `compile_cpp` runs `g++ -std=c++17 -g -O0 -fno-omit-frame-pointer main.cpp -o prog` **inside** a network-less, resource-limited container (`sandbox.py::_docker`). Failure → HTTP 200 with `verdict: "CE"` + compiler stderr.
+6. **Run** — for each test case, `run_binary` runs `timeout … ./prog` in the container feeding `test.input` on stdin; compares normalized stdout to `test.expected` → AC/WA/TLE/RE. Of several failing results the **first** non-AC becomes the overall verdict.
+7. **Response** — HTTP 200 `{verdict, compiler_output, results[]}`; hidden tests have their `input`/`expected`/`actual` masked to `null`.
+8. **Frontend** renders the verdict panel (`verdict-panel/VerdictPanelContainer.tsx`: verdict badge, pass count, per-test rows, WA diff) plus an `EngineBadge` showing which engine ran it.
+
+### Trace — end-to-end flow
+
+1. **Frontend** collects code + input (`src/features/judge/api.ts::engine.trace`); engine selection as above — browser fallback uses `src/shared/lib/cpp-interpreter.ts::traceCode`.
+2. **POST /api/trace** `{code, input, max_steps}` (clamped to `CPJUDGE_MAX_STEPS`).
+3. Handler compiles as in the judge flow (compile error → `verdict: "CE"`), then calls `trace_binary`.
+4. `trace_binary` runs the container command `timeout … python3 /opt/trace_runner.py /work/prog /work/input.txt <max_steps>`. Inside, `trace_runner.py`:
+   - starts gdb in MI mode (`gdb --nx --quiet --interpreter=mi3`) on the binary at the `main` breakpoint;
+   - feeds stdin via console `run < input.txt > stdout.txt` (the portable way);
+   - for each step extracts locals, call stack, data structures, and the exact `array_accesses` from the current source line;
+   - emits JSON `{steps[], truncated, stdout}`.
+5. **Response** — HTTP 200 `TraceResponse` (`steps[]`, `truncated`, `stdout`, `source`, `compiler_output`).
+6. **Frontend** stores the trace (+ `source` + `engine` + `problemTitle`) in `sessionStorage` for reload persistence, then `TracePlayerContainer` (`src/features/judge/components/trace-player/`) renders it: scrubber/playback, source highlighting, Variables/Call Stack/Data Structures tabs. `DataStructuresPanel` highlights the exact accessed index and renders maps/sets/stacks properly from `indexable`/`keys`.
+
+### Data model (`backend/app/problems.py`)
+
+- `problems(id PK, title, difficulty, statement, starter, time_limit_ms, memory_mb)`
+- `tests(id, problem_id FK, input, expected, hidden)`
+- `submissions(id, problem_id, code, verdict, results JSON, created_at)`
+- Seeded on boot from `BUILTIN` (13 problems: sum-two, reverse-array, fib-recursive, binary-search, two-sum, … most-frequent-value).
+
+### Endpoints (`backend/app/main.py`)
+
+| Endpoint | Method | Request | Response |
+| --- | --- | --- | --- |
+| `/api/health` | GET | — | `{"ok": true}` |
+| `/api/problems` | GET | — | `Problem[]` (public fields, no hidden tests) |
+| `/api/problems/{id}` | GET | — | `Problem` + **public** tests (hidden omitted) |
+| `/api/submissions` | POST | `{code, problem_id, starter?, tests?}` | `{verdict, compiler_output, results[]}` |
+| `/api/trace` | POST | `{code, input, max_steps}` | `{steps[], truncated, stdout, error?, source, compiler_output}` |
+
+**Error body shape.** Every non-2xx is `{"detail": "..."}` (422's detail is FastAPI's array form). Failing verdicts (WA/CE/TLE/RE) are never errors: they are **HTTP 200** with the verdict in the body. See `PROJECT_OVERVIEW.md` §4 for the full status-code table (400/404/413/422/500/503).
+
+### Trace step shape (`src/shared/types/cp.ts`)
+
+```ts
+step = {
+  step: number; line: number; function: string;
+  locals: { name, type, value }[];
+  stack: { function, line|null }[];
+  arrays: { name, type, values[], indexable?, keys? }[];
+  array_accesses?: { array, index, expr }[];
+}
+```
+
+### Sandbox security model
+
+All flags below are from `backend/app/sandbox.py::_docker` (current code):
+
+| Flag | Effect / why it matters |
+| --- | --- |
+| `docker run -i` | Attaches stdin so the program can read it — without it, `cin`/`getline` hit EOF immediately and programs read garbage (the `-i` bug). |
+| `--rm` | Removes the container after each run; nothing persists between requests. |
+| `--network none` | No network devices at all — submitted code cannot make outbound connections (verified by `test_sandbox_isolation.py`). |
+| `--memory <N>m --memory-swap <N>m` | Hard cgroup memory cap (and no swap escape) per submitted process; oversized allocations get OOM-killed (verified). |
+| `--cpus 1` | Bounds CPU so one submission can't hog a whole host. |
+| `--pids-limit 128` | Caps process/fork count — stops fork-bomb style abuse. |
+| `--cap-drop ALL` | Strips all Linux capabilities from the container. |
+| `--security-opt no-new-privileges` | Prevents gaining any privilege ever (no setuid tricks). |
+| `--read-only` | Root filesystem is read-only — submitted code can't modify the image. |
+| `--tmpfs /tmp:rw,size=32m,noexec` | Isolated 32 MB scratch space that cannot execute code. |
+| `-v <workdir>:/work -w /work` | Only the submission's temp dir is mounted/writable; code runs there. |
+| sandbox image `USER runner` | Unprivileged, `nologin` user (not root) executes everything. |
+
+On top of the container: the API shells to the host daemon with exactly these flags, deletes the `Workspace` temp dir after every request, and every trace runs inside the same sandbox (the tracer is not trusted on the host). No compile, run, or trace ever happens on the host in Docker mode. The browser interpreter fallback has no sandbox at all — it runs in the user's own browser tab and is always labeled approximate.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+| --- | --- | --- |
+| Every request → **503** "Sandboxed execution is unavailable: Docker is required" | Docker daemon down, `cpjudge-runner` image missing, `CPJUDGE_SANDBOX=local` set without `ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true`, or an API container started without the Docker socket / `/tmp` mounts | Start Docker (Desktop); `docker image ls` to confirm `cpjudge-runner`; check env vars; for manual `docker run`, mount `/var/run/docker.sock` and `/tmp` |
+| Frontend can't reach backend / engine badge shows "Approximate — browser engine" / Backend dialog "Could not reach backend" | Backend not running or wrong port; wrong `BACKEND_URL` on the Next server; stale direct-override URL in `localStorage`; direct-mode CORS blocked | Confirm `http://localhost:8000/api/health`; check `BACKEND_URL`; clear the **Backend** dialog override to return to the proxy; for direct mode confirm `CPJUDGE_ALLOW_ORIGINS` |
+| Trace returns an error / no steps while judge works | `gdb` missing inside the sandbox image, or an old baked image | Rebuild `cpjudge-runner` from `backend/runner` (`docker build --no-cache -t cpjudge-runner ./backend/runner`); confirm `gdb` exists inside the image |
+| Change to `backend/runner/trace_runner.py` has no effect | The image bakes the tracer at build time (`COPY trace_runner.py /opt/trace_runner.py`) | Rebuild `cpjudge-runner` pointing at the current tree; verify with `docker run --rm cpjudge-runner sha256sum /opt/trace_runner.py` against the local file |
+| Judge works but trace hangs / 509s | `CPJUDGE_MAX_STEPS` too large, or tracing an infinite loop | Lower `max_steps`; the tracer enforces an overall `CPJUDGE_TRACE_TIMEOUT` (default 120 s) |
+| Docker-marked tests skip unexpectedly | The suite did not detect the Docker daemon/image | Run `docker info` and `docker image inspect cpjudge-runner`; rebuild the image |
+| Port 8000 busy | Another uvicorn/container is using it | Stop the other process/container (`docker ps`, `Stop-Process -Name uvicorn` on Windows, `pkill -f uvicorn` elsewhere), or use a different port and update `BACKEND_URL` / the direct override |
+| `cpjudge-api` not found / Compose build fails | Wrong working directory | Run `docker compose up --build` from `backend/`, or `docker build -t cpjudge-api -f ./backend/Dockerfile.api ./backend` from repo root |
+| Frontend on unexpected port | Next dev default is `http://localhost:3000` (not 5173) | Open `http://localhost:3000` |
+
+## Further reading
+
+- [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md) — current state, verification status, test coverage, and known gaps.
+- [`ISSUES_AND_FIXES.md`](ISSUES_AND_FIXES.md) — bug/fix institutional memory.
+- [`backend/README.md`](backend/README.md) — backend-focused notes and API examples (some verification details are older; trust the code/config where they disagree).
