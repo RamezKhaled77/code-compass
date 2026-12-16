@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 
 import { api, engine } from "@/features/judge/api";
 import { DRAFTS_KEY, PLAYGROUND, TRACE_SESSION_KEY } from "@/features/judge/constants";
@@ -9,8 +8,9 @@ import { BUILTIN_PROBLEMS } from "@/features/judge/problems-data";
 import { isTypingTarget } from "@/features/judge/shortcuts";
 import type { EngineKind, TraceSession } from "@/features/judge/types";
 import { loadDrafts, storeTraceSession } from "@/features/judge/utils";
-import { getBackendUrl } from "@/services/api";
+import { ApiError, getBackendUrl } from "@/services/api";
 import { CUSTOM_PROBLEMS_EVENT, loadCustomProblems } from "@/shared/lib/custom-problems";
+import { showError, showInfo, showSuccess, showWarning } from "@/shared/lib/notifications";
 import type { Problem, SubmissionResponse, TraceResponse } from "@/shared/types/cp";
 
 const DEFAULT_PROBLEM = BUILTIN_PROBLEMS[0]!;
@@ -40,6 +40,7 @@ export function useJudge() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const backendRefreshId = useRef(0);
   const isPlayground = problemId === PLAYGROUND.id;
 
   useEffect(() => {
@@ -101,23 +102,26 @@ export function useJudge() {
     [problemId],
   );
 
-  const refreshBackend = useCallback(() => {
+  const refreshBackend = useCallback(async () => {
+    const requestId = ++backendRefreshId.current;
     if (!getBackendUrl()) setBaseProblems(BUILTIN_PROBLEMS);
 
-    api
-      .health()
-      .then(() => {
-        setConnected(true);
-        return api.problems();
-      })
-      .then((list) => {
-        if (list.length > 0) setBaseProblems(list);
-      })
-      .catch(() => setConnected(false));
+    try {
+      await api.health();
+      if (requestId !== backendRefreshId.current) return;
+      setConnected(true);
+
+      const list = await api.problems();
+      if (requestId === backendRefreshId.current && list.length > 0) {
+        setBaseProblems(list);
+      }
+    } catch {
+      if (requestId === backendRefreshId.current) setConnected(false);
+    }
   }, []);
 
   useEffect(() => {
-    refreshBackend();
+    void refreshBackend();
   }, [refreshBackend]);
 
   useEffect(() => {
@@ -164,19 +168,31 @@ export function useJudge() {
   );
 
   const handleEngineFailure = useCallback(
-    (error: unknown) => {
-      const message = (error as Error).message;
-      if (connected) {
+    (error: unknown, backendSelected: boolean) => {
+      console.error("Code execution failed", error);
+
+      // FastAPI responses prove reachability, except when the proxy reports a dead gateway.
+      const gatewayUnreachable =
+        error instanceof ApiError && (error.status === 502 || error.status === 504);
+      if ((backendSelected && !(error instanceof ApiError)) || gatewayUnreachable) {
         setConnected(false);
-        toast.error("Real backend unreachable — nothing was run", {
-          description: `${message}. Reconnect it under Backend, or re-run to use the approximate browser engine.`,
-          duration: 9000,
-        });
-      } else {
-        toast.error(message);
+        showError("Backend unreachable", "Retry for the browser engine while reconnecting.");
+        void refreshBackend();
+        return;
       }
+
+      if (error instanceof ApiError) {
+        if (error.status === 503) {
+          showError("Sandbox unavailable", "Start Docker, then try again.");
+        } else {
+          showError("Backend execution failed", "Try again, or check the backend logs.");
+        }
+        return;
+      }
+
+      showError("Browser execution failed", "Check your code, then try again.");
     },
-    [connected],
+    [refreshBackend],
   );
 
   const run = useCallback(async () => {
@@ -217,7 +233,7 @@ export function useJudge() {
         setSubmissionEngine(used);
       }
     } catch (error) {
-      handleEngineFailure(error);
+      handleEngineFailure(error, !isPlayground && connected);
     } finally {
       setRunning(false);
     }
@@ -237,6 +253,7 @@ export function useJudge() {
     setTracing(true);
     try {
       const stdin = getVisualizationInput();
+      // Playground Run is always browser-side; Playground Visualize uses the backend when connected.
       const { result, engine: used } = await engine.trace(code, stdin, connected);
       if (result.verdict === "CE") {
         setSubmission({
@@ -249,7 +266,7 @@ export function useJudge() {
         setTraceOutput(null);
         setTraceProblemTitle("");
         storeTraceSession(null);
-        toast.error("Compile error — see the verdict panel");
+        showError("Compile error", "See the verdict panel for details.");
       } else {
         const title = problem?.title ?? "";
         setTracedSource(code);
@@ -258,10 +275,10 @@ export function useJudge() {
         setTraceProblemTitle(title);
         setTraceOutput(result.stdout ?? "");
         storeTraceSession({ trace: result, source: code, engine: used, problemTitle: title });
-        if (result.error) toast.warning(result.error);
+        if (result.error) showWarning("Trace warning", result.error);
       }
     } catch (error) {
-      handleEngineFailure(error);
+      handleEngineFailure(error, connected);
     } finally {
       setTracing(false);
     }
@@ -272,15 +289,16 @@ export function useJudge() {
       await navigator.clipboard.writeText(code);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-      toast.success("Code copied to clipboard");
-    } catch {
-      toast.error("Clipboard blocked by the browser");
+      showSuccess("Code copied");
+    } catch (error) {
+      console.error("Could not copy code", error);
+      showError("Copy failed", "Allow clipboard access, then try again.");
     }
   }, [code]);
 
   const resetCode = useCallback(() => {
     updateCode(problem?.starter ?? "");
-    toast.message("Editor reset to starter code");
+    showInfo("Editor reset", "Starter code restored.");
   }, [problem?.starter, updateCode]);
 
   const closeTrace = useCallback(() => {

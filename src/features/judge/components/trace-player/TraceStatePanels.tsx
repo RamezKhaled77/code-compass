@@ -18,7 +18,7 @@ export function TraceStatePanels({
   onTabChange: (tab: TracePlayerTab) => void;
 }) {
   return (
-    <div className="flex min-h-[20rem] flex-col">
+    <div className="flex h-[24rem] min-h-0 flex-col sm:h-[28rem]">
       <div className="flex gap-1 border-b bg-band px-2 py-1.5">
         {TRACE_TABS.map((option) => (
           <button
@@ -31,7 +31,7 @@ export function TraceStatePanels({
           </button>
         ))}
       </div>
-      <div className="flex-1 overflow-auto p-3">
+      <div className="min-h-0 flex-1 overflow-auto p-3">
         {tab === "Variables" && (
           <VariablesPanel locals={step.locals} previous={previousStep?.locals ?? []} />
         )}

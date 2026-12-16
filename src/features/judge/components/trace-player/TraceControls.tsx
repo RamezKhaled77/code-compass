@@ -40,7 +40,7 @@ export function TraceControls({
   onSpeedChange: (speed: number) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b bg-band px-3 py-2">
+    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b bg-band px-3 py-2">
       <Button size="icon" variant="outline" onClick={onFirst} aria-label="First step">
         <SkipBack className="size-4" />
       </Button>

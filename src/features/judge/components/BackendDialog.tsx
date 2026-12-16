@@ -2,7 +2,6 @@
 
 import { Server } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
 
 import { api } from "@/features/judge/api";
 import { BACKEND_SETUP_COMMANDS } from "@/features/judge/constants";
@@ -17,6 +16,7 @@ import {
   DialogTrigger,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
+import { showError, showInfo, showSuccess } from "@/shared/lib/notifications";
 
 export function BackendDialog({
   connected,
@@ -34,11 +34,12 @@ export function BackendDialog({
     setChecking(true);
     try {
       await api.health();
-      toast.success("Backend connected");
+      showSuccess("Backend connected");
       onChange();
       setOpen(false);
     } catch (error) {
-      toast.error(`Could not reach backend: ${(error as Error).message}`);
+      console.error("Backend health check failed", error);
+      showError("Backend check failed", "Check the URL and server, then try again.");
     } finally {
       setChecking(false);
     }
@@ -87,7 +88,7 @@ export function BackendDialog({
                 setBackendUrl("");
                 setUrl("");
                 onChange();
-                toast.info("Backend URL cleared — using the same-origin proxy");
+                showInfo("Backend URL cleared", "Using the same-origin proxy.");
               }}
             >
               Clear

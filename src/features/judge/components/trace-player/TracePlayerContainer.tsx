@@ -30,6 +30,7 @@ export function TracePlayerContainer({
   const [speed, setSpeed] = useState(1);
   const [tab, setTab] = useState<TracePlayerTab>("Variables");
   const lineRef = useRef<HTMLDivElement | null>(null);
+  const sourceRef = useRef<HTMLDivElement | null>(null);
 
   const steps = trace.steps;
   const total = steps.length;
@@ -52,7 +53,19 @@ export function TracePlayerContainer({
   }, [playing, speed, total]);
 
   useEffect(() => {
-    lineRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const container = sourceRef.current;
+    const activeLine = lineRef.current;
+    if (!container || !activeLine) return;
+
+    const containerBounds = container.getBoundingClientRect();
+    const lineBounds = activeLine.getBoundingClientRect();
+
+    // Adjust only the source's scroll position so playback never moves the page.
+    if (lineBounds.top < containerBounds.top) {
+      container.scrollTop += lineBounds.top - containerBounds.top;
+    } else if (lineBounds.bottom > containerBounds.bottom) {
+      container.scrollTop += lineBounds.bottom - containerBounds.bottom;
+    }
   }, [index]);
 
   useEffect(() => {
@@ -121,7 +134,7 @@ export function TracePlayerContainer({
   }
 
   return (
-    <section className="panel-raised overflow-hidden">
+    <section className="panel-raised overflow-clip">
       <TraceHeader
         onClose={onClose}
         subtitle={`step ${index + 1} of ${total} · ${step.function}() · line ${step.line}`}
@@ -152,7 +165,7 @@ export function TracePlayerContainer({
       )}
 
       <div className="grid gap-0 lg:grid-cols-[1.1fr_1fr]">
-        <TraceSource lines={lines} activeLine={step.line} lineRef={lineRef} />
+        <TraceSource lines={lines} activeLine={step.line} lineRef={lineRef} sourceRef={sourceRef} />
         <TraceStatePanels step={step} previousStep={previousStep} tab={tab} onTabChange={setTab} />
       </div>
 

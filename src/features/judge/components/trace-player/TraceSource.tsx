@@ -6,13 +6,18 @@ export function TraceSource({
   lines,
   activeLine,
   lineRef,
+  sourceRef,
 }: {
   lines: string[];
   activeLine: number;
   lineRef: RefObject<HTMLDivElement | null>;
+  sourceRef: RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div className="max-h-[28rem] overflow-auto border-b bg-paper lg:border-b-0 lg:border-r">
+    <div
+      ref={sourceRef}
+      className="h-[24rem] overflow-auto border-b bg-paper sm:h-[28rem] lg:border-b-0 lg:border-r"
+    >
       <pre className="py-2 font-mono text-xs leading-6">
         {lines.map((text, index) => {
           const line = index + 1;

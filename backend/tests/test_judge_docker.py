@@ -113,21 +113,21 @@ def test_custom_null_expected_treated_as_empty_real_path(client):
     assert body["results"][0]["expected"] == ""
 
 
-def test_compile_once_per_submission_real_containers(client, monkeypatch):
-    """Stage 5 evidence, automated: one 3-test submission must invoke the
-    Docker sandbox exactly 4 times — 1 compile container + 3 run containers —
-    and compile and runs must share a single workspace directory."""
+def test_one_container_per_submission_real_containers(client, monkeypatch, tmp_path):
+    """A 3-test submission reuses one container for compile and every run,
+    reaps only between tests, and removes the container on request exit."""
     import app.sandbox as sandbox
 
+    monkeypatch.setattr(sandbox, "COMPILE_CACHE_DIR", str(tmp_path))
     calls = []
     real = sandbox._docker
 
-    def spy(workdir, args, memory, cpus, timeout, stdin_data=None):
-        calls.append((workdir, list(args)))
-        return real(workdir, args, memory, cpus, timeout, stdin_data=stdin_data)
+    def spy(args, timeout, stdin_data=None):
+        calls.append(list(args))
+        return real(args, timeout, stdin_data=stdin_data)
 
     monkeypatch.setattr(sandbox, "_docker", spy)
-    payload = helpers.custom_body(helpers.SUM_TWO, [
+    payload = helpers.custom_body(helpers.SUM_TWO + "// one-container-cache-key\n", [
         {"input": "1 2", "expected": "3"},
         {"input": "3 4", "expected": "7"},
         {"input": "10 20", "expected": "30"},
@@ -136,24 +136,101 @@ def test_compile_once_per_submission_real_containers(client, monkeypatch):
     assert r.status_code == 200
     assert r.json()["verdict"] == "AC", r.json()
 
-    compile_calls = [c for c in calls if "g++" in c[1]]
-    run_calls = [c for c in calls if "./prog" in c[1]]
+    start_calls = [c for c in calls if c[0] == "run"]
+    exec_calls = [c for c in calls if c[0] == "exec"]
+    compile_calls = [c for c in exec_calls if "g++" in c]
+    run_calls = [c for c in exec_calls if "./prog" in c]
+    reap_calls = [c for c in run_calls if "python3" in c]
+    assert len(start_calls) == 1, f"container started {len(start_calls)} times"
     assert len(compile_calls) == 1, f"compile invoked {len(compile_calls)} times"
     assert len(run_calls) == 3, f"run invoked {len(run_calls)} times"
-    assert len({c[0] for c in calls}) == 1  # one shared workspace dir
+    assert len(reap_calls) == 2, "only the gaps between 3 tests need reaping"
+    container_ids = {c[2] for c in exec_calls if c[1] == "-i"}
+    assert len(container_ids) == 1
+    assert calls[-1][:2] == ["rm", "-f"]
+    assert calls[-1][2] in container_ids
+
+
+def test_detached_process_is_reaped_before_next_test(client):
+    """A detached child cannot survive into the next test and mutate /work."""
+    code = r"""#include <iostream>
+#include <fcntl.h>
+#include <unistd.h>
+int main() {
+    int test;
+    std::cin >> test;
+    if (test == 1) {
+        std::cout << test << std::endl;
+        if (fork() == 0) {
+            setsid();
+            close(STDIN_FILENO);
+            close(STDOUT_FILENO);
+            close(STDERR_FILENO);
+            sleep(1);
+            int fd = open("/work/leftover", O_CREAT | O_WRONLY, 0644);
+            if (fd >= 0) close(fd);
+            _exit(0);
+        }
+    } else {
+        usleep(1500000);
+        std::cout << (access("/work/leftover", F_OK) == 0 ? "leftover" : "clean");
+    }
+}
+"""
+    payload = helpers.custom_body(code, [
+        {"input": "1", "expected": "1", "time_limit_ms": 3000},
+        {"input": "2", "expected": "clean"},
+    ])
+    r = client.post("/api/submissions", json=payload)
+    assert r.status_code == 200
+    assert r.json()["verdict"] == "AC", r.json()
+
+
+def test_compile_cache_reuses_binary_and_diagnostics(client, monkeypatch, tmp_path):
+    """The second identical request skips g++ without losing compiler output."""
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "COMPILE_CACHE_DIR", str(tmp_path))
+    calls = []
+    real = sandbox._docker
+
+    def spy(args, timeout, stdin_data=None):
+        calls.append(list(args))
+        return real(args, timeout, stdin_data=stdin_data)
+
+    monkeypatch.setattr(sandbox, "_docker", spy)
+    code = (
+        '#include <iostream>\n'
+        '#warning "cached compile diagnostic"\n'
+        'int main() { std::cout << "ok"; }\n'
+    )
+    payload = helpers.custom_body(code, [{"input": "", "expected": "ok"}])
+
+    first = client.post("/api/submissions", json=payload)
+    assert first.status_code == 200
+    assert first.json()["verdict"] == "AC", first.json()
+    assert "cached compile diagnostic" in first.json()["compiler_output"]
+    assert len([c for c in calls if "g++" in c]) == 1
+
+    calls.clear()
+    second = client.post("/api/submissions", json=payload)
+    assert second.status_code == 200
+    assert second.json()["verdict"] == "AC", second.json()
+    assert second.json()["compiler_output"] == first.json()["compiler_output"]
+    assert not [c for c in calls if "g++" in c]
+    assert calls[-1][:2] == ["rm", "-f"]
 
 
 def test_compile_failure_never_runs_tests(client, monkeypatch):
-    """A submission that fails to compile produces CE once and must not spawn
-    any run containers (no per-test recompiles or runs)."""
+    """CE performs no test executions and still removes the request container."""
     import app.sandbox as sandbox
 
     calls = []
     real = sandbox._docker
 
-    def spy(workdir, args, memory, cpus, timeout, stdin_data=None):
+    def spy(args, timeout, stdin_data=None):
         calls.append(list(args))
-        return real(workdir, args, memory, cpus, timeout, stdin_data=stdin_data)
+        return real(args, timeout, stdin_data=stdin_data)
 
     monkeypatch.setattr(sandbox, "_docker", spy)
     payload = helpers.custom_body(helpers.COMPILE_ERROR, [
@@ -166,7 +243,10 @@ def test_compile_failure_never_runs_tests(client, monkeypatch):
     body = r.json()
     assert body["verdict"] == "CE"
     assert body["results"] == []
-    assert len(calls) == 1, f"expected only the compile container, got {len(calls)} calls"
+    assert len([c for c in calls if c[0] == "run"]) == 1
+    assert len([c for c in calls if "g++" in c]) == 1
+    assert not [c for c in calls if "./prog" in c]
+    assert calls[-1][:2] == ["rm", "-f"]
 
     from app.problems import get_problem
 

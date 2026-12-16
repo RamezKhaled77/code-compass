@@ -89,3 +89,84 @@ def test_missing_expected_normalized_to_empty_string(client, monkeypatch):
     assert body["verdict"] == "AC"
     assert body["results"][0]["expected"] == ""
     assert body["results"][0]["input"] == "5\n"
+
+
+def test_compile_cache_is_byte_bounded(monkeypatch, tmp_path):
+    """Committed cache entries are pruned to the configured byte budget."""
+    import os
+
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "COMPILE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(sandbox, "COMPILE_CACHE_MAX_BYTES", 1024)
+    monkeypatch.setattr(sandbox, "_IMAGE_ID", "test-image-id")
+    for index in range(3):
+        with sandbox.Workspace(f"int main() {{ return {index}; }}") as ws:
+            with open(os.path.join(ws.dir, "prog"), "wb") as binary:
+                binary.write(bytes([index + 1]) * 800)
+            sandbox._store_cached_compile(ws, "")
+
+    entries = list(tmp_path.glob("*.cache"))
+    assert entries
+    assert sum(entry.stat().st_size for entry in entries) <= 1024
+
+
+def test_cleanup_waits_for_inflight_container_start(monkeypatch, tmp_path):
+    """Cancellation cannot race a late docker-run ID assignment and leak it."""
+    import subprocess
+    import threading
+    import time
+
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "COMPILE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(sandbox, "_IMAGE_ID", "test-image-id")
+    start_entered = threading.Event()
+    allow_start = threading.Event()
+    removals = []
+
+    def fake_docker(args, timeout, stdin_data=None):
+        if args[0] == "run":
+            start_entered.set()
+            assert allow_start.wait(timeout=5), "test did not release docker run"
+            return subprocess.CompletedProcess(args, 0, stdout=b"container-123\n", stderr=b"")
+        if args[0] == "rm":
+            removals.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(sandbox, "_docker", fake_docker)
+    ws = sandbox.Workspace("int main() { return 0; }")
+    compile_results, errors = [], []
+
+    def compile_in_worker():
+        try:
+            compile_results.append(sandbox.compile_cpp(ws))
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=compile_in_worker)
+    worker.start()
+    assert start_entered.wait(timeout=5), "docker run was not entered"
+
+    cleaner = threading.Thread(target=ws.cleanup)
+    cleaner.start()
+    deadline = time.monotonic() + 5
+    while True:
+        with ws._state_lock:
+            closed = ws._closed
+        if closed:
+            break
+        assert time.monotonic() < deadline, "cleanup did not begin closing"
+        time.sleep(0.001)
+    assert cleaner.is_alive(), "cleanup returned before docker run finished"
+
+    allow_start.set()
+    worker.join(timeout=5)
+    cleaner.join(timeout=5)
+    assert not worker.is_alive() and not cleaner.is_alive()
+    assert not errors
+    assert compile_results == [(True, "")]
+    assert removals == [["rm", "-f", "container-123"]]
+
+    ws.cleanup()  # idempotent; no second removal or "no such container" error
+    assert removals == [["rm", "-f", "container-123"]]

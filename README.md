@@ -271,6 +271,17 @@ All flags below are from `backend/app/sandbox.py::_docker` (current code):
 
 On top of the container: the API shells to the host daemon with exactly these flags, deletes the `Workspace` temp dir after every request, and every trace runs inside the same sandbox (the tracer is not trusted on the host). No compile, run, or trace ever happens on the host in Docker mode. The browser interpreter fallback has no sandbox at all — it runs in the user's own browser tab and is always labeled approximate.
 
+### Execution lifecycle & compile cache
+
+- Each judge/trace request lazily starts **one** sandbox container per request workspace with the isolation flags above; compilation, every test execution, and the tracer run via `docker exec` inside that container (compile is capped at 512 MiB, and `docker update` applies each test's memory limit before it runs).
+- Tests of a single submission share that container's PID namespace/cgroup; detached child processes are reaped between tests.
+- The container is always removed afterwards (`docker rm -f`, with `--rm` as backup), and cleanup waits for in-flight container startup so a cancelled request cannot leak a container.
+- Compiles are cached in a bounded cache keyed by source bytes + compile flags + Docker image ID; the binary and successful compiler diagnostics are stored via atomic replace, and only successful compiles are cached (failures fall back to normal compilation).
+- Cache location: the system temp dir under `cpjudge-compile-cache` (override with `CPJUDGE_COMPILE_CACHE_DIR`); size bound 128 MiB (override with `CPJUDGE_COMPILE_CACHE_MAX_BYTES`, `0` disables).
+- Effect: re-running or visualizing unchanged code skips recompilation (warm Run ~0.99 s vs ~1.14 s cold; cached Visualize ~3.74 s vs ~4.18 s).
+- The image ID is resolved once per backend process, so restart the backend after rebuilding `cpjudge-runner` for the cache to key on the new image.
+- Semantics are unchanged: verdicts stay HTTP 200 with the verdict in the body, and time/memory limits, hidden-test masking, the trace `steps/truncated/stdout` shape, 256 KiB output clipping, and local/unsandboxed mode all behave as before.
+
 ## Troubleshooting
 
 | Symptom                                                                                                                     | Likely cause                                                                                                                                                                                            | Fix                                                                                                                                                                                           |

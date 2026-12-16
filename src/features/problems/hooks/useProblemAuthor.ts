@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 
 import {
   MAX_FIELD_CHARS,
@@ -19,6 +18,7 @@ import {
   loadCustomProblems,
   saveCustomProblem,
 } from "@/shared/lib/custom-problems";
+import { showError, showInfo, showSuccess } from "@/shared/lib/notifications";
 import type { Problem, TestCase } from "@/shared/types/cp";
 
 /** Owns the localStorage-backed problem draft and its CRUD/import/export actions. */
@@ -47,7 +47,7 @@ export function useProblemAuthor() {
 
   const addTest = () => {
     if ((draft.tests?.length ?? 0) >= MAX_TESTS) {
-      toast.error(`At most ${MAX_TESTS} test cases per problem.`);
+      showError("Test limit reached", `You can add up to ${MAX_TESTS} test cases.`);
       return;
     }
     patch({ tests: [...(draft.tests ?? []), { input: "", expected: "" }] });
@@ -58,42 +58,45 @@ export function useProblemAuthor() {
 
   const save = () => {
     if (!draft.title.trim()) {
-      toast.error("Give the problem a title first");
+      showError("Problem title required");
       return;
     }
     const tests = (draft.tests ?? []).filter((test) => test.input !== "" || test.expected !== "");
     if (tests.length === 0) {
-      toast.error("Add at least one test case");
+      showError("Test case required", "Add at least one test case.");
       return;
     }
     if (tests.length > MAX_TESTS) {
-      toast.error(`At most ${MAX_TESTS} test cases per problem (you have ${tests.length}).`);
+      showError("Too many test cases", `Use ${MAX_TESTS} or fewer; you have ${tests.length}.`);
       return;
     }
     const tooLong = tests.findIndex(
       (test) => test.input.length > MAX_FIELD_CHARS || test.expected.length > MAX_FIELD_CHARS,
     );
     if (tooLong !== -1) {
-      toast.error(`Test #${tooLong + 1} exceeds the ${MAX_FIELD_CHARS}-character limit per field.`);
+      showError(
+        "Test case too long",
+        `Test #${tooLong + 1} fields must be ${MAX_FIELD_CHARS} characters or fewer.`,
+      );
       return;
     }
     if (draft.time_limit_ms < MIN_TIME_MS || draft.time_limit_ms > MAX_TIME_MS) {
-      toast.error(`Time limit must be between ${MIN_TIME_MS} and ${MAX_TIME_MS} ms.`);
+      showError("Invalid time limit", `Use ${MIN_TIME_MS}–${MAX_TIME_MS} ms.`);
       return;
     }
     if (draft.memory_mb < MIN_MEMORY_MB || draft.memory_mb > MAX_MEMORY_MB) {
-      toast.error(`Memory limit must be between ${MIN_MEMORY_MB} and ${MAX_MEMORY_MB} MB.`);
+      showError("Invalid memory limit", `Use ${MIN_MEMORY_MB}–${MAX_MEMORY_MB} MB.`);
       return;
     }
     setList(saveCustomProblem({ ...draft, title: draft.title.trim(), tests }));
     setDirty(false);
-    toast.success(`Saved “${draft.title.trim()}”`);
+    showSuccess("Problem saved", draft.title.trim());
   };
 
   const remove = (id: string) => {
     setList(deleteCustomProblem(id));
     if (draft.id === id) setDraft(createEmptyProblem());
-    toast.message("Problem deleted");
+    showInfo("Problem deleted");
   };
 
   const exportAll = () => {
@@ -111,9 +114,10 @@ export function useProblemAuthor() {
       try {
         const count = importCustomProblems(text);
         setList(loadCustomProblems());
-        toast.success(`Imported ${count} problem${count === 1 ? "" : "s"}`);
+        showSuccess("Problems imported", `${count} problem${count === 1 ? "" : "s"} added.`);
       } catch (error) {
-        toast.error((error as Error).message);
+        console.error("Could not import problems", error);
+        showError("Import failed", "Check the file contents and try again.");
       }
     });
   };
