@@ -29,7 +29,7 @@ export function ProblemList({
   );
 
   return (
-    <div className="panel-raised overflow-hidden">
+    <div id="ready-problems" className="panel-raised overflow-hidden">
       <div className="flex items-center gap-2 border-b bg-band px-3 py-2 font-display text-xs font-bold">
         Problems
         <kbd className="chip ml-auto bg-paper font-mono text-[9px] font-normal">J / K</kbd>

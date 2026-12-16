@@ -76,7 +76,7 @@ Other scripts: `pnpm lint`, `pnpm format`; typecheck has no script — run `pnpm
 
 By default the frontend uses a **same-origin proxy**: the browser calls `/api/...` and `next.config.ts` rewrites `/api/:path*` to `${process.env.BACKEND_URL ?? "http://localhost:8000"}/api/:path*` on the Next server. `BACKEND_URL` is a server-side env var for the Next server (leave it unset to use `http://localhost:8000`). With the backend on port 8000, no Backend dialog setup is needed.
 
-To connect the browser **directly** to FastAPI instead, open the app, click **Backend**, paste the API base URL (e.g. `http://localhost:8000`) and *Save & test*. The override is stored in `localStorage` (`cpjudge.backend-url`) in that browser only; requests then go straight from the browser to `${base}${path}`, subject to FastAPI CORS (`CPJUDGE_ALLOW_ORIGINS`, default `*`). Clear the override to return to the same-origin proxy.
+To connect the browser **directly** to FastAPI instead, open the app, click **Backend**, paste the API base URL (e.g. `http://localhost:8000`) and _Save & test_. The override is stored in `localStorage` (`cpjudge.backend-url`) in that browser only; requests then go straight from the browser to `${base}${path}`, subject to FastAPI CORS (`CPJUDGE_ALLOW_ORIGINS`, default `*`). Clear the override to return to the same-origin proxy.
 
 Engine selection lives in `src/features/judge/api.ts`: when the backend path is healthy (proxy or direct override), `engine.submit` / `engine.trace` call the API (`engine: "backend"`); otherwise they dynamically import `src/shared/lib/cpp-interpreter.ts` (`engine: "browser"`, approximate). `EngineBadge` shows which engine produced a result.
 
@@ -228,13 +228,13 @@ src/
 
 ### Endpoints (`backend/app/main.py`)
 
-| Endpoint | Method | Request | Response |
-| --- | --- | --- | --- |
-| `/api/health` | GET | — | `{"ok": true}` |
-| `/api/problems` | GET | — | `Problem[]` (public fields, no hidden tests) |
-| `/api/problems/{id}` | GET | — | `Problem` + **public** tests (hidden omitted) |
-| `/api/submissions` | POST | `{code, problem_id, starter?, tests?}` | `{verdict, compiler_output, results[]}` |
-| `/api/trace` | POST | `{code, input, max_steps}` | `{steps[], truncated, stdout, error?, source, compiler_output}` |
+| Endpoint             | Method | Request                                | Response                                                        |
+| -------------------- | ------ | -------------------------------------- | --------------------------------------------------------------- |
+| `/api/health`        | GET    | —                                      | `{"ok": true}`                                                  |
+| `/api/problems`      | GET    | —                                      | `Problem[]` (public fields, no hidden tests)                    |
+| `/api/problems/{id}` | GET    | —                                      | `Problem` + **public** tests (hidden omitted)                   |
+| `/api/submissions`   | POST   | `{code, problem_id, starter?, tests?}` | `{verdict, compiler_output, results[]}`                         |
+| `/api/trace`         | POST   | `{code, input, max_steps}`             | `{steps[], truncated, stdout, error?, source, compiler_output}` |
 
 **Error body shape.** Every non-2xx is `{"detail": "..."}` (422's detail is FastAPI's array form). Failing verdicts (WA/CE/TLE/RE) are never errors: they are **HTTP 200** with the verdict in the body. Other statuses in use: 400 (bad request / invalid custom tests), 404 (unknown problem), 413 (body too large), 422 (Pydantic validation), 500 (unexpected server error), 503 (sandbox unavailable).
 
@@ -254,36 +254,36 @@ step = {
 
 All flags below are from `backend/app/sandbox.py::_docker` (current code):
 
-| Flag | Effect / why it matters |
-| --- | --- |
-| `docker run -i` | Attaches stdin so the program can read it — without it, `cin`/`getline` hit EOF immediately and programs read garbage (the `-i` bug). |
-| `--rm` | Removes the container after each run; nothing persists between requests. |
-| `--network none` | No network devices at all — submitted code cannot make outbound connections (verified by `test_sandbox_isolation.py`). |
-| `--memory <N>m --memory-swap <N>m` | Hard cgroup memory cap (and no swap escape) per submitted process; oversized allocations get OOM-killed (verified). |
-| `--cpus 1` | Bounds CPU so one submission can't hog a whole host. |
-| `--pids-limit 128` | Caps process/fork count — stops fork-bomb style abuse. |
-| `--cap-drop ALL` | Strips all Linux capabilities from the container. |
-| `--security-opt no-new-privileges` | Prevents gaining any privilege ever (no setuid tricks). |
-| `--read-only` | Root filesystem is read-only — submitted code can't modify the image. |
-| `--tmpfs /tmp:rw,size=32m,noexec` | Isolated 32 MB scratch space that cannot execute code. |
-| `-v <workdir>:/work -w /work` | Only the submission's temp dir is mounted/writable; code runs there. |
-| sandbox image `USER runner` | Unprivileged, `nologin` user (not root) executes everything. |
+| Flag                               | Effect / why it matters                                                                                                               |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `docker run -i`                    | Attaches stdin so the program can read it — without it, `cin`/`getline` hit EOF immediately and programs read garbage (the `-i` bug). |
+| `--rm`                             | Removes the container after each run; nothing persists between requests.                                                              |
+| `--network none`                   | No network devices at all — submitted code cannot make outbound connections (verified by `test_sandbox_isolation.py`).                |
+| `--memory <N>m --memory-swap <N>m` | Hard cgroup memory cap (and no swap escape) per submitted process; oversized allocations get OOM-killed (verified).                   |
+| `--cpus 1`                         | Bounds CPU so one submission can't hog a whole host.                                                                                  |
+| `--pids-limit 128`                 | Caps process/fork count — stops fork-bomb style abuse.                                                                                |
+| `--cap-drop ALL`                   | Strips all Linux capabilities from the container.                                                                                     |
+| `--security-opt no-new-privileges` | Prevents gaining any privilege ever (no setuid tricks).                                                                               |
+| `--read-only`                      | Root filesystem is read-only — submitted code can't modify the image.                                                                 |
+| `--tmpfs /tmp:rw,size=32m,noexec`  | Isolated 32 MB scratch space that cannot execute code.                                                                                |
+| `-v <workdir>:/work -w /work`      | Only the submission's temp dir is mounted/writable; code runs there.                                                                  |
+| sandbox image `USER runner`        | Unprivileged, `nologin` user (not root) executes everything.                                                                          |
 
 On top of the container: the API shells to the host daemon with exactly these flags, deletes the `Workspace` temp dir after every request, and every trace runs inside the same sandbox (the tracer is not trusted on the host). No compile, run, or trace ever happens on the host in Docker mode. The browser interpreter fallback has no sandbox at all — it runs in the user's own browser tab and is always labeled approximate.
 
 ## Troubleshooting
 
-| Symptom | Likely cause | Fix |
-| --- | --- | --- |
-| Every request → **503** "Sandboxed execution is unavailable: Docker is required" | Docker daemon down, `cpjudge-runner` image missing, `CPJUDGE_SANDBOX=local` set without `ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true`, or an API container started without the Docker socket / `/tmp` mounts | Start Docker (Desktop); `docker image ls` to confirm `cpjudge-runner`; check env vars; for manual `docker run`, mount `/var/run/docker.sock` and `/tmp` |
-| Frontend can't reach backend / engine badge shows "Approximate — browser engine" / Backend dialog "Could not reach backend" | Backend not running or wrong port; wrong `BACKEND_URL` on the Next server; stale direct-override URL in `localStorage`; direct-mode CORS blocked | Confirm `http://localhost:8000/api/health`; check `BACKEND_URL`; clear the **Backend** dialog override to return to the proxy; for direct mode confirm `CPJUDGE_ALLOW_ORIGINS` |
-| Trace returns an error / no steps while judge works | `gdb` missing inside the sandbox image, or an old baked image | Rebuild `cpjudge-runner` from `backend/runner` (`docker build --no-cache -t cpjudge-runner ./backend/runner`); confirm `gdb` exists inside the image |
-| Change to `backend/runner/trace_runner.py` has no effect | The image bakes the tracer at build time (`COPY trace_runner.py /opt/trace_runner.py`) | Rebuild `cpjudge-runner` pointing at the current tree; verify with `docker run --rm cpjudge-runner sha256sum /opt/trace_runner.py` against the local file |
-| Judge works but trace hangs / 509s | `CPJUDGE_MAX_STEPS` too large, or tracing an infinite loop | Lower `max_steps`; the tracer enforces an overall `CPJUDGE_TRACE_TIMEOUT` (default 120 s) |
-| Docker-marked tests skip unexpectedly | The suite did not detect the Docker daemon/image | Run `docker info` and `docker image inspect cpjudge-runner`; rebuild the image |
-| Port 8000 busy | Another uvicorn/container is using it | Stop the other process/container (`docker ps`, `Stop-Process -Name uvicorn` on Windows, `pkill -f uvicorn` elsewhere), or use a different port and update `BACKEND_URL` / the direct override |
-| `cpjudge-api` not found / Compose build fails | Wrong working directory | Run `docker compose up --build` from `backend/`, or `docker build -t cpjudge-api -f ./backend/Dockerfile.api ./backend` from repo root |
-| Frontend on unexpected port | Next dev default is `http://localhost:3000` (not 5173) | Open `http://localhost:3000` |
+| Symptom                                                                                                                     | Likely cause                                                                                                                                                                                            | Fix                                                                                                                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every request → **503** "Sandboxed execution is unavailable: Docker is required"                                            | Docker daemon down, `cpjudge-runner` image missing, `CPJUDGE_SANDBOX=local` set without `ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true`, or an API container started without the Docker socket / `/tmp` mounts | Start Docker (Desktop); `docker image ls` to confirm `cpjudge-runner`; check env vars; for manual `docker run`, mount `/var/run/docker.sock` and `/tmp`                                       |
+| Frontend can't reach backend / engine badge shows "Approximate — browser engine" / Backend dialog "Could not reach backend" | Backend not running or wrong port; wrong `BACKEND_URL` on the Next server; stale direct-override URL in `localStorage`; direct-mode CORS blocked                                                        | Confirm `http://localhost:8000/api/health`; check `BACKEND_URL`; clear the **Backend** dialog override to return to the proxy; for direct mode confirm `CPJUDGE_ALLOW_ORIGINS`                |
+| Trace returns an error / no steps while judge works                                                                         | `gdb` missing inside the sandbox image, or an old baked image                                                                                                                                           | Rebuild `cpjudge-runner` from `backend/runner` (`docker build --no-cache -t cpjudge-runner ./backend/runner`); confirm `gdb` exists inside the image                                          |
+| Change to `backend/runner/trace_runner.py` has no effect                                                                    | The image bakes the tracer at build time (`COPY trace_runner.py /opt/trace_runner.py`)                                                                                                                  | Rebuild `cpjudge-runner` pointing at the current tree; verify with `docker run --rm cpjudge-runner sha256sum /opt/trace_runner.py` against the local file                                     |
+| Judge works but trace hangs / 509s                                                                                          | `CPJUDGE_MAX_STEPS` too large, or tracing an infinite loop                                                                                                                                              | Lower `max_steps`; the tracer enforces an overall `CPJUDGE_TRACE_TIMEOUT` (default 120 s)                                                                                                     |
+| Docker-marked tests skip unexpectedly                                                                                       | The suite did not detect the Docker daemon/image                                                                                                                                                        | Run `docker info` and `docker image inspect cpjudge-runner`; rebuild the image                                                                                                                |
+| Port 8000 busy                                                                                                              | Another uvicorn/container is using it                                                                                                                                                                   | Stop the other process/container (`docker ps`, `Stop-Process -Name uvicorn` on Windows, `pkill -f uvicorn` elsewhere), or use a different port and update `BACKEND_URL` / the direct override |
+| `cpjudge-api` not found / Compose build fails                                                                               | Wrong working directory                                                                                                                                                                                 | Run `docker compose up --build` from `backend/`, or `docker build -t cpjudge-api -f ./backend/Dockerfile.api ./backend` from repo root                                                        |
+| Frontend on unexpected port                                                                                                 | Next dev default is `http://localhost:3000` (not 5173)                                                                                                                                                  | Open `http://localhost:3000`                                                                                                                                                                  |
 
 ## Further reading
 

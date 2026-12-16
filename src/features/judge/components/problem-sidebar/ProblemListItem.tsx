@@ -1,3 +1,4 @@
+import { ActiveProblemBackground } from "@/features/judge/components/problem-sidebar/ActiveProblemBackground";
 import { isCustomProblem } from "@/shared/lib/custom-problems";
 import type { Problem } from "@/shared/types/cp";
 import { cn } from "@/shared/utils";
@@ -12,16 +13,21 @@ export function ProblemListItem({
   onSelect: (problem: Problem) => void;
 }) {
   return (
-    <li>
+    <li className="mx-2 my-1.5">
       <button
         type="button"
         onClick={() => onSelect(problem)}
         className={cn(
-          "flex w-full items-center gap-2 border-b px-3 py-2 text-left text-xs last:border-b-0",
-          selected ? "bg-primary/12 font-semibold" : "bg-paper",
+          "group relative isolate flex w-full cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-left text-xs transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+          selected
+            ? "border-primary/50 font-semibold"
+            : "border-border/20 bg-paper hover:border-primary/50 hover:bg-primary/5 hover:text-primary",
         )}
       >
-        <span className="truncate">{problem.title}</span>
+        {selected && <ActiveProblemBackground />}
+        <span className="truncate transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transform-none">
+          {problem.title}
+        </span>
         {isCustomProblem(problem.id) && (
           <span className="chip ml-auto shrink-0 bg-band text-[9px]">mine</span>
         )}
