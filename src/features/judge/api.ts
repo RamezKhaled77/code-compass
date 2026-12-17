@@ -15,6 +15,7 @@ export const api = {
     apiRequest<TraceResponse>("/api/trace", {
       method: "POST",
       body: JSON.stringify({ code, input, max_steps: maxSteps }),
+      signal: AbortSignal.timeout(210_000),
     }),
 };
 

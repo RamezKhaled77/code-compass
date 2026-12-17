@@ -321,6 +321,7 @@ async def api_trace(payload: TraceIn):
                 raise HTTPException(503, str(exc)) from exc
             trace.setdefault("steps", [])
             trace.setdefault("truncated", False)
+            trace.setdefault("stdout", "")
             trace["compiler_output"] = compiler_output
             trace["source"] = payload.code
             return trace

@@ -251,6 +251,9 @@ export function useJudge() {
   const visualize = useCallback(async () => {
     if (tracing) return;
     setTracing(true);
+    const progressTimer = window.setTimeout(() => {
+      showInfo("Still visualizing", "Docker/GDB is collecting execution steps.");
+    }, 10_000);
     try {
       const stdin = getVisualizationInput();
       // Playground Run is always browser-side; Playground Visualize uses the backend when connected.
@@ -278,8 +281,16 @@ export function useJudge() {
         if (result.error) showWarning("Trace warning", result.error);
       }
     } catch (error) {
-      handleEngineFailure(error, connected);
+      if (error instanceof DOMException && error.name === "TimeoutError") {
+        showError(
+          "Trace timed out",
+          "Try a smaller input or Visualize again; Docker may still be finishing.",
+        );
+      } else {
+        handleEngineFailure(error, connected);
+      }
     } finally {
+      window.clearTimeout(progressTimer);
       setTracing(false);
     }
   }, [tracing, code, connected, problem, handleEngineFailure, getVisualizationInput]);

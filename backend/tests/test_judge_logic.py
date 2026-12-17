@@ -17,6 +17,24 @@ def _patch_pipeline(monkeypatch, run_result=None, compile_result=(True, "")):
         monkeypatch.setattr(main_mod, "run_binary", lambda *a, **k: run_result)
 
 
+def _trace_result(monkeypatch, *, returncode=0, stdout=b"", stderr=b""):
+    import subprocess
+    from types import SimpleNamespace
+
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "MODE", "docker")
+    proc = subprocess.CompletedProcess(
+        args=[], returncode=returncode, stdout=stdout, stderr=stderr
+    )
+    workspace = SimpleNamespace(
+        write=lambda *args: None,
+        set_memory=lambda *args: None,
+        execute=lambda *args, **kwargs: proc,
+    )
+    return sandbox.trace_binary(workspace, "", 100)
+
+
 @pytest.mark.parametrize(
     "run_result, expected_verdict",
     [
@@ -170,3 +188,67 @@ def test_cleanup_waits_for_inflight_container_start(monkeypatch, tmp_path):
 
     ws.cleanup()  # idempotent; no second removal or "no such container" error
     assert removals == [["rm", "-f", "container-123"]]
+
+
+@pytest.mark.parametrize("returncode", [124, 137])
+def test_trace_inner_timeout_returns_structured_timeout(monkeypatch, returncode):
+    result = _trace_result(
+        monkeypatch,
+        returncode=returncode,
+        stdout=b'{"steps": [{"line": 1}]}',
+        stderr=b"timeout",
+    )
+    assert result == {
+        "steps": [],
+        "truncated": True,
+        "stdout": "",
+        "error": "Tracing timed out.",
+    }
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stderr", "expected_error"),
+    [
+        (1, b"gdb: startup failed\n", "gdb: startup failed"),
+        (2, b"", "Tracer exited with code 2 and produced no output."),
+    ],
+)
+def test_trace_empty_stdout_reports_process_error(
+    monkeypatch, returncode, stderr, expected_error
+):
+    result = _trace_result(
+        monkeypatch, returncode=returncode, stdout=b" \n\t", stderr=stderr
+    )
+    assert result == {
+        "steps": [],
+        "truncated": False,
+        "stdout": "",
+        "error": expected_error,
+    }
+
+
+def test_trace_invalid_json_reports_decode_failure(monkeypatch):
+    result = _trace_result(monkeypatch, stdout=b'{"steps": [')
+    assert result == {
+        "steps": [],
+        "truncated": False,
+        "stdout": "",
+        "error": "Tracer produced invalid or truncated output.",
+    }
+
+
+def test_trace_decodes_large_valid_json_without_clipping(monkeypatch):
+    import json
+
+    import app.sandbox as sandbox
+
+    payload = {
+        "steps": [{"line": 1}],
+        "truncated": False,
+        "stdout": "x" * sandbox.MAX_OUTPUT_BYTES,
+    }
+    raw = json.dumps(payload).encode()
+    assert len(raw) > sandbox.MAX_OUTPUT_BYTES
+
+    result = _trace_result(monkeypatch, stdout=raw)
+    assert result == payload

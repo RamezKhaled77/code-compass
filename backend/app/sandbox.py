@@ -461,11 +461,22 @@ def trace_binary(ws: Workspace, stdin_data: str, max_steps: int,
             "Sandboxed execution is unavailable: Docker is required"
         ) from exc
 
+    if proc.returncode in (124, 137):
+        return {"steps": [], "truncated": True, "stdout": "",
+                "error": "Tracing timed out."}
 
-    raw, _ = _clip(proc.stdout)
+    # The subprocess output is already buffered; clipping valid JSON here can
+    # discard the end of a large trace and make it look malformed.
+    raw = proc.stdout.decode("utf-8", "replace")
+    err, _ = _clip(proc.stderr)
+    if not raw.strip():
+        error = err.strip() or (
+            f"Tracer exited with code {proc.returncode} and produced no output."
+            if proc.returncode else "Tracer produced no output."
+        )
+        return {"steps": [], "truncated": False, "stdout": "", "error": error}
     try:
-        return json.loads(raw or "{}")
+        return json.loads(raw)
     except json.JSONDecodeError:
-        err, _ = _clip(proc.stderr)
         return {"steps": [], "truncated": False, "stdout": "",
-                "error": err or "Tracer produced no output."}
+                "error": err.strip() or "Tracer produced invalid or truncated output."}
