@@ -1,4 +1,4 @@
-"""Deterministic GDB/MI response-correlation tests; no Docker required."""
+"""Deterministic tracer tests; no Docker or host pygdbmi required."""
 import importlib.util
 from pathlib import Path
 import sys
@@ -154,3 +154,35 @@ def test_cmd_preserves_async_records_and_tokens(monkeypatch):
     assert tracer.cmd("-second") == [program_output, second_result]
     assert gdb.commands == ["41-first", "42-second"]
     assert gdb.read_timeouts == []  # own-token fast path needs no extra reads
+
+
+def test_load_source_replaces_invalid_utf8(monkeypatch, tmp_path):
+    source_path = tmp_path / "main.cpp"
+    source_path.write_bytes(
+        b"int main() {\n    // legacy \x97 dash\n    int value = 1;\n}\n"
+    )
+    monkeypatch.setattr(trace_runner, "USER_SOURCE", str(source_path))
+    tracer = make_tracer(monkeypatch, FakeGdb(writes=[]))
+
+    tracer._load_source()
+
+    assert tracer.source_lines[1] == "    // legacy \ufffd dash"
+    assert tracer.decl_lines["value"] == [3]
+
+
+def test_run_replaces_invalid_utf8_program_stdout(monkeypatch, tmp_path):
+    stdout_path = tmp_path / "trace_stdout.txt"
+    stdout_path.write_bytes("em dash —; legacy ".encode("utf-8") + b"\x97\n")
+    tracer = make_tracer(monkeypatch, FakeGdb(writes=[]))
+    tracer.stdout_path = str(stdout_path)
+    monkeypatch.setattr(tracer, "setup", lambda: None)
+    monkeypatch.setattr(tracer, "frames", lambda: [])
+    monkeypatch.setattr(tracer, "cmd", lambda *args, **kwargs: [])
+
+    result = tracer.run()
+
+    assert result == {
+        "steps": [],
+        "truncated": False,
+        "stdout": "em dash —; legacy \ufffd\n",
+    }

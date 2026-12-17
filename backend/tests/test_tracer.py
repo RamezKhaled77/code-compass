@@ -15,6 +15,14 @@ int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 int main() { std::cout << fib(5); }
 """
 
+UNICODE_PROGRAM = """#include <iostream>
+int main() {
+    // em dash — and Arabic ش
+    std::cout << "unicode — ش";
+    return 0;
+}
+"""
+
 
 def test_fib_trace_stack_grows_and_shrinks(client):
     r = trace(client, FIB)
@@ -189,3 +197,12 @@ def test_compile_and_tracer_share_one_container(client, monkeypatch, tmp_path):
     assert len([c for c in exec_calls if "/opt/trace_runner.py" in c]) == 1
     assert len({c[2] for c in exec_calls}) == 1
     assert calls[-1][:2] == ["rm", "-f"]
+
+
+def test_unicode_source_and_program_output(client):
+    r = trace(client, UNICODE_PROGRAM)
+    assert r.status_code == 200
+    body = r.json()
+    assert "error" not in body, body
+    assert body["steps"]
+    assert body["stdout"] == "unicode — ش"

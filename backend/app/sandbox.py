@@ -145,7 +145,7 @@ class Workspace:
         self.dir = tempfile.mkdtemp(prefix="cpjudge-")
         self._code = code
         os.chmod(self.dir, 0o777)
-        with open(os.path.join(self.dir, "main.cpp"), "w") as fh:
+        with open(os.path.join(self.dir, "main.cpp"), "w", encoding="utf-8") as fh:
             fh.write(code)
         self._container_id: str | None = None
         self._memory = "512m"
@@ -157,7 +157,7 @@ class Workspace:
 
     def write(self, name: str, content: str) -> str:
         path = os.path.join(self.dir, name)
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             fh.write(content)
         os.chmod(path, 0o644)
         return "/work/" + name

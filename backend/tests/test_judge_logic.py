@@ -109,6 +109,21 @@ def test_missing_expected_normalized_to_empty_string(client, monkeypatch):
     assert body["results"][0]["input"] == "5\n"
 
 
+def test_workspace_writes_source_and_stdin_as_utf8():
+    from pathlib import Path
+
+    import app.sandbox as sandbox
+
+    code = "int main() { return 0; } // em dash —; Arabic ش; emoji 🚀"
+    stdin_data = "input — ش 🚀"
+    with sandbox.Workspace(code) as ws:
+        workspace_dir = Path(ws.dir)
+        ws.write("input.txt", stdin_data)
+        assert (workspace_dir / "main.cpp").read_bytes() == code.encode("utf-8")
+        assert (workspace_dir / "input.txt").read_bytes() == stdin_data.encode("utf-8")
+    assert not workspace_dir.exists()
+
+
 def test_compile_cache_is_byte_bounded(monkeypatch, tmp_path):
     """Committed cache entries are pruned to the configured byte budget."""
     import os

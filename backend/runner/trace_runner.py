@@ -224,7 +224,7 @@ class Tracer:
         happen inside the sandbox), all variables remain unconditionally
         visible and tracing degrades gracefully to the old behaviour."""
         try:
-            with open(USER_SOURCE, encoding="utf-8") as fh:
+            with open(USER_SOURCE, encoding="utf-8", errors="replace") as fh:
                 self.source_lines = fh.read().splitlines()
         except OSError:
             self.source_lines = []
@@ -507,7 +507,7 @@ class Tracer:
             pass
 
         try:
-            with open(self.stdout_path) as fh:
+            with open(self.stdout_path, encoding="utf-8", errors="replace") as fh:
                 program_stdout = fh.read()
         except OSError:
             program_stdout = "".join(self.stdout_chunks)
