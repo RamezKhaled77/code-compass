@@ -30,7 +30,23 @@ export function BackendDialog({
   const [checking, setChecking] = useState(false);
 
   const save = async () => {
-    setBackendUrl(url || getBackendUrl());
+    const trimmedUrl = url.trim();
+    if (trimmedUrl) {
+      try {
+        const parsedUrl = new URL(trimmedUrl);
+        if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+          throw new Error("Unsupported backend URL protocol");
+        }
+      } catch {
+        showError(
+          "Invalid backend URL",
+          "Use http://localhost:8000 or leave the field blank for the proxy.",
+        );
+        return;
+      }
+    }
+
+    setBackendUrl(trimmedUrl);
     setChecking(true);
     try {
       await api.health();
