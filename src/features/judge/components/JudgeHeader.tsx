@@ -15,7 +15,7 @@ export function JudgeHeader({
 }) {
   return (
     <header className="border-b-[1.5px] border-ink bg-band">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-3 py-3 sm:px-4">
         <div className="flex items-center gap-2">
           <span className="grid size-8 place-items-center border-[1.5px] border-ink bg-primary font-display text-sm font-bold text-primary-foreground">
             C
@@ -25,8 +25,8 @@ export function JudgeHeader({
             <div className="text-[10px] text-muted-foreground">&amp; Visual Tracer · C++</div>
           </div>
         </div>
-        <nav className="ml-auto flex items-center gap-2 text-xs">
-          <span className="chip bg-paper font-mono">
+        <nav className="flex w-full min-w-0 flex-wrap items-center gap-2 text-xs sm:ml-auto sm:w-auto">
+          <span className="chip hidden bg-paper font-mono min-[380px]:inline-flex">
             {connected ? "g++ -g -O0" : "in-browser engine"}
           </span>
           <span className="chip hidden bg-paper font-mono sm:inline-flex">

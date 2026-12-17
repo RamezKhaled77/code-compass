@@ -12,7 +12,7 @@ export function DiffColumn({
   const rows = Math.max(mine.length, other.length);
 
   return (
-    <div className="panel overflow-hidden">
+    <div className="panel min-w-0 overflow-hidden">
       <div className="border-b bg-band px-2 py-1 font-semibold">{label}</div>
       <pre className="max-h-48 overflow-auto p-2 font-mono leading-5">
         {Array.from({ length: rows }, (_, index) => {

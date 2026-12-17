@@ -19,15 +19,15 @@ export function TraceStatePanels({
   onTabChange: (tab: TracePlayerTab) => void;
 }) {
   return (
-    <div className="flex h-[24rem] min-h-0 min-w-0 flex-col sm:h-[28rem]">
-      <div className="flex gap-1 border-b bg-band px-2 py-1.5">
+    <div className="flex h-[20rem] min-h-0 min-w-0 flex-col sm:h-[28rem]">
+      <div className="grid grid-cols-3 gap-1 border-b bg-band px-2 py-1.5">
         {TRACE_TABS.map((option) => (
           <button
             key={option}
             type="button"
             onClick={() => onTabChange(option)}
             className={cn(
-              "chip relative isolate cursor-pointer transition-colors motion-reduce:transition-none",
+              "chip relative isolate min-h-9 min-w-0 cursor-pointer justify-center whitespace-normal px-1.5 text-center text-[11px] leading-tight transition-colors motion-reduce:transition-none sm:text-xs lg:min-h-0",
               tab === option
                 ? "text-paper"
                 : "bg-paper hover:border-primary/50 hover:bg-primary/10 hover:text-primary",

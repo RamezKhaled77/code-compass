@@ -6,7 +6,7 @@ export function VerdictDiff({ result }: { result: TestResult }) {
   const actual = (result.actual ?? "").split("\n");
 
   return (
-    <div className="grid grid-cols-2 gap-2 text-xs">
+    <div className="grid gap-2 text-xs sm:grid-cols-2">
       <DiffColumn label="Expected" mine={expected} other={actual} />
       <DiffColumn label="Actual" mine={actual} other={expected} />
     </div>

@@ -23,7 +23,7 @@ export function ProblemEditorContainer({
   onSave: () => void;
 }) {
   return (
-    <section className="space-y-4">
+    <section className="min-w-0 space-y-4">
       <ProblemDetailsForm draft={draft} onPatch={onPatch} />
       <TestCasesEditor
         tests={draft.tests ?? []}

@@ -24,7 +24,7 @@ export function ContainerBlock({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-baseline gap-2 font-mono text-xs">
+      <div className="flex flex-wrap items-baseline gap-2 font-mono text-xs">
         <span className="font-semibold">{array.name}</span>
         <span className="text-[10px] text-muted-foreground">{array.type}</span>
         {isMap && <span className="chip bg-band text-[9px]">map · key→value</span>}

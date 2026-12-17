@@ -19,7 +19,7 @@ export function SavedProblemsContainer({
   onSelect: (problem: Problem) => void;
 }) {
   return (
-    <aside className="panel-raised overflow-hidden self-start">
+    <aside className="panel-raised min-w-0 self-start overflow-hidden">
       <div className="flex items-center gap-2 border-b bg-band px-3 py-2 font-display text-xs font-bold">
         My problems
         <span className="chip ml-auto bg-paper text-[9px]">{list.length}</span>

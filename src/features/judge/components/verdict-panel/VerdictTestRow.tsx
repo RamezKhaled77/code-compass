@@ -16,7 +16,7 @@ export function VerdictTestRow({ result }: { result: TestResult }) {
       <button
         type="button"
         onClick={() => expandable && setOpen((current) => !current)}
-        className="flex w-full items-center gap-3 px-3 py-2 text-left"
+        className="flex min-h-11 w-full flex-wrap items-center gap-2 px-3 py-2 text-left sm:gap-3"
       >
         <span className="font-mono text-xs text-muted-foreground">#{result.index + 1}</span>
         <VerdictBadge verdict={result.status} />

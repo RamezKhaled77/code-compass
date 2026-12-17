@@ -21,11 +21,11 @@ export function JudgeContainer() {
       />
       <ShortcutsDialog open={judge.shortcutsOpen} onOpenChange={judge.setShortcutsOpen} />
 
-      <div className="mx-auto max-w-7xl space-y-4 px-4 py-6">
+      <div className="mx-auto max-w-7xl space-y-4 px-3 py-5 sm:px-4 sm:py-6">
         <JudgeIntro />
         {!judge.connected && <BrowserEngineNotice />}
 
-        <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
+        <div className="grid items-start gap-4 md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)]">
           <ProblemSidebarContainer
             expectedOutput={judge.expectedOutput}
             inputRef={judge.inputRef}

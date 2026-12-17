@@ -37,7 +37,7 @@ export function ProblemLevelGroup({
         onClick={onToggle}
         aria-expanded={open}
         aria-controls={contentId}
-        className="flex w-full cursor-pointer items-center gap-2 bg-band px-3 py-1.5 text-left transition-colors duration-150 hover:bg-primary/5"
+        className="flex min-h-11 w-full cursor-pointer items-center gap-2 bg-band px-3 py-1.5 text-left transition-colors duration-150 hover:bg-primary/5 lg:min-h-0"
       >
         <ChevronDown
           className={cn(

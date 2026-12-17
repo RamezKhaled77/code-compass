@@ -24,8 +24,8 @@ export function CodeEditorPanel({
 }) {
   return (
     <div className="panel-raised overflow-hidden">
-      <div className="flex items-center gap-2 border-b bg-band px-3 py-2">
-        <span className="font-mono text-xs">main.cpp</span>
+      <div className="flex flex-wrap items-center gap-2 border-b bg-band px-3 py-2">
+        <span className="shrink-0 font-mono text-xs">main.cpp</span>
         <EditorActions
           copied={copied}
           running={running}
@@ -36,7 +36,7 @@ export function CodeEditorPanel({
           onVisualize={onVisualize}
         />
       </div>
-      <div className="h-[26rem]">
+      <div className="h-[20rem] sm:h-[26rem]">
         <CodeEditorContainer value={code} onChange={onCodeChange} />
       </div>
     </div>

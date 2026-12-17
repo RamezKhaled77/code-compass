@@ -13,9 +13,9 @@ export function ProblemsContainer() {
   return (
     <main className="min-h-screen bg-background">
       <ProblemsHeader onImport={author.importFile} onExport={author.exportAll} />
-      <div className="mx-auto max-w-7xl space-y-4 px-4 py-6">
+      <div className="mx-auto max-w-7xl space-y-4 px-3 py-5 sm:px-4 sm:py-6">
         <ProblemsIntro />
-        <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
+        <div className="grid items-start gap-4 md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)]">
           <SavedProblemsContainer
             list={author.list}
             selectedId={author.draft.id}

@@ -36,7 +36,7 @@ export function ProblemSidebarContainer({
   onTraceInputChange: (value: string) => void;
 }) {
   return (
-    <aside className="space-y-3">
+    <aside className="min-w-0 space-y-3">
       <ProblemList problems={problems} problemId={problemId} onProblemSelect={onProblemSelect} />
       {problem && <ProblemStatement problem={problem} />}
       <VisualizationPanel

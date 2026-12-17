@@ -15,7 +15,7 @@ export function StarterCodeEditor({
           main.cpp
         </span>
       </div>
-      <div className="h-[320px]">
+      <div className="h-[16rem] sm:h-[20rem]">
         <CodeEditorContainer value={starter} onChange={onChange} />
       </div>
     </div>

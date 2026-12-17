@@ -12,21 +12,23 @@ export function TraceHeader({
   onClose: () => void;
 }) {
   return (
-    <div className="flex items-center gap-3 border-b bg-paper px-3 py-2">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b bg-paper px-3 py-2">
       <h2 className="text-sm font-bold">Trace player</h2>
       {problemTitle && (
         <span
-          className="chip max-w-[16rem] truncate bg-band font-mono text-[10px]"
+          className="chip hidden max-w-[10rem] truncate bg-band font-mono text-[10px] min-[420px]:inline-flex sm:max-w-[16rem]"
           title={`Trace of: ${problemTitle}`}
         >
           {problemTitle}
         </span>
       )}
-      <span className="font-mono text-xs text-muted-foreground">{subtitle}</span>
+      <span className="order-last w-full min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground sm:order-none sm:w-auto sm:text-xs">
+        {subtitle}
+      </span>
       <Button
         size="icon"
         variant="ghost"
-        className="ml-auto"
+        className="-mr-1 ml-auto shrink-0"
         onClick={onClose}
         aria-label="Close trace"
       >

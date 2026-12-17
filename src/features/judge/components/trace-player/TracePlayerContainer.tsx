@@ -134,7 +134,7 @@ export function TracePlayerContainer({
   }
 
   return (
-    <section className="panel-raised overflow-clip">
+    <section className="panel-raised min-w-0 overflow-clip">
       <TraceHeader
         onClose={onClose}
         subtitle={`step ${index + 1} of ${total} · ${step.function}() · line ${step.line}`}

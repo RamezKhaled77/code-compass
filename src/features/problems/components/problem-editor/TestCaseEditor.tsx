@@ -18,7 +18,7 @@ export function TestCaseEditor({
     <div className="panel space-y-2 p-2">
       <div className="flex items-center gap-2 text-xs">
         <span className="font-display font-bold">Test #{index + 1}</span>
-        <label className="ml-auto flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <label className="ml-auto flex min-h-11 cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground lg:min-h-0">
           <input
             type="checkbox"
             checked={Boolean(test.hidden)}
@@ -30,7 +30,7 @@ export function TestCaseEditor({
           type="button"
           aria-label={`Remove test ${index + 1}`}
           onClick={() => onRemove(index)}
-          className="text-muted-foreground hover:text-destructive"
+          className="-m-1.5 grid size-11 cursor-pointer place-items-center text-muted-foreground hover:text-destructive lg:size-8"
         >
           <Trash2 className="size-3.5" />
         </button>
@@ -44,7 +44,7 @@ export function TestCaseEditor({
             rows={3}
             spellCheck={false}
             placeholder="stdin"
-            className="panel w-full resize-y bg-paper p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+            className="panel w-full resize-y bg-paper p-2 font-mono text-base outline-none focus:ring-2 focus:ring-ring lg:text-xs"
           />
           <div className="flex justify-end">
             <FieldCount length={test.input.length} />
@@ -58,7 +58,7 @@ export function TestCaseEditor({
             rows={3}
             spellCheck={false}
             placeholder="expected stdout"
-            className="panel w-full resize-y bg-paper p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+            className="panel w-full resize-y bg-paper p-2 font-mono text-base outline-none focus:ring-2 focus:ring-ring lg:text-xs"
           />
           <div className="flex justify-end">
             <FieldCount length={test.expected.length} />

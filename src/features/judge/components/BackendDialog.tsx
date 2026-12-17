@@ -97,7 +97,7 @@ export function BackendDialog({
             aria-label="Backend URL override"
           />
           <pre className="panel overflow-auto p-3 font-mono text-xs">{BACKEND_SETUP_COMMANDS}</pre>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button
               variant="outline"
               onClick={() => {

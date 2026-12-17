@@ -29,19 +29,19 @@ export function ProblemDetailsForm({
             value={draft.title}
             onChange={(event) => onPatch({ title: event.target.value })}
             placeholder="e.g. Count vowels"
-            className="panel w-full p-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+            className="panel w-full p-2 text-base outline-none focus:ring-2 focus:ring-ring lg:text-xs"
           />
         </div>
         <div className="space-y-1">
           <span className="block font-display text-xs font-bold">Difficulty</span>
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {LEVELS.map((level) => (
               <button
                 key={level}
                 type="button"
                 onClick={() => onPatch({ difficulty: level })}
                 className={cn(
-                  "chip",
+                  "chip min-h-11 cursor-pointer px-3 lg:min-h-0",
                   draft.difficulty === level ? "bg-primary text-primary-foreground" : "bg-paper",
                 )}
               >
@@ -62,7 +62,7 @@ export function ProblemDetailsForm({
           onChange={(event) => onPatch({ statement: event.target.value })}
           rows={3}
           placeholder="Describe the input format and what to print."
-          className="panel w-full resize-y p-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+          className="panel w-full resize-y p-2 text-base outline-none focus:ring-2 focus:ring-ring lg:text-xs"
         />
       </div>
 
@@ -81,7 +81,7 @@ export function ProblemDetailsForm({
             onChange={(event) =>
               onPatch({ time_limit_ms: Number(event.target.value) || DEFAULT_TIME_MS })
             }
-            className="panel w-full p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+            className="panel w-full p-2 font-mono text-base outline-none focus:ring-2 focus:ring-ring lg:text-xs"
           />
         </div>
         <div className="space-y-1">
@@ -98,7 +98,7 @@ export function ProblemDetailsForm({
             onChange={(event) =>
               onPatch({ memory_mb: Number(event.target.value) || DEFAULT_MEMORY_MB })
             }
-            className="panel w-full p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+            className="panel w-full p-2 font-mono text-base outline-none focus:ring-2 focus:ring-ring lg:text-xs"
           />
         </div>
       </div>

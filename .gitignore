@@ -44,3 +44,6 @@ opencode.json
 .impeccable/
 AGENTS.md
 test_api.py
+
+# Local product notes
+PRODUCT.md

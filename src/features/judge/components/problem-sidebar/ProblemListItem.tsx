@@ -18,7 +18,7 @@ export function ProblemListItem({
         type="button"
         onClick={() => onSelect(problem)}
         className={cn(
-          "group relative isolate flex w-full cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-left text-xs transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+          "group relative isolate flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-left text-xs transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 lg:min-h-0",
           selected
             ? "border-primary/50 font-semibold"
             : "border-border/20 bg-paper hover:border-primary/50 hover:bg-primary/5 hover:text-primary",

@@ -20,20 +20,28 @@ export function EditorActions({
   onVisualize: () => void;
 }) {
   return (
-    <div className="ml-auto flex gap-2">
-      <Button size="sm" variant="ghost" className="gap-1.5" title="Copy code (C)" onClick={onCopy}>
+    <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-1.5 sm:gap-2">
+      <Button
+        size="sm"
+        variant="ghost"
+        className="gap-1.5"
+        title="Copy code (C)"
+        aria-label="Copy code"
+        onClick={onCopy}
+      >
         {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-        {copied ? "Copied" : "Copy"}
+        <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
       </Button>
       <Button
         size="sm"
         variant="ghost"
         className="gap-1.5"
         title="Reset to starter code (Shift+R)"
+        aria-label="Reset to starter code"
         onClick={onReset}
       >
         <Eraser className="size-4" />
-        Reset
+        <span className="hidden sm:inline">Reset</span>
       </Button>
       <Button
         size="sm"
@@ -41,9 +49,10 @@ export function EditorActions({
         disabled={running}
         className="gap-1.5"
         title="Run (R or Ctrl+Enter)"
+        aria-label="Run code"
       >
         {running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-        Run
+        <span className="hidden sm:inline">Run</span>
       </Button>
       <Button
         size="sm"
@@ -52,9 +61,10 @@ export function EditorActions({
         disabled={tracing}
         className="gap-1.5"
         title="Visualize (V)"
+        aria-label="Visualize execution"
       >
         {tracing ? <Loader2 className="size-4 animate-spin" /> : <Bug className="size-4" />}
-        Visualize
+        <span className="hidden sm:inline">Visualize</span>
       </Button>
     </div>
   );

@@ -12,12 +12,15 @@ export function ProblemsHeader({
 }) {
   return (
     <header className="border-b-[1.5px] border-ink bg-band">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
-        <Link href="/" className="flex items-center gap-2 text-xs font-semibold">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-3 py-3 sm:px-4">
+        <Link
+          href="/"
+          className="flex min-h-11 items-center gap-2 text-xs font-semibold lg:min-h-0"
+        >
           <ArrowLeft className="size-4" />
           Back to judge
         </Link>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <label className="cursor-pointer">
             <input
               type="file"
@@ -29,7 +32,7 @@ export function ProblemsHeader({
                 event.target.value = "";
               }}
             />
-            <span className="chip bg-paper inline-flex items-center gap-1.5">
+            <span className="chip inline-flex min-h-11 items-center gap-1.5 bg-paper px-3 lg:min-h-8">
               <Upload className="size-3.5" /> Import
             </span>
           </label>

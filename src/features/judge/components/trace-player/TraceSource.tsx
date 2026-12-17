@@ -16,7 +16,7 @@ export function TraceSource({
   return (
     <div
       ref={sourceRef}
-      className="h-[24rem] overflow-auto border-b bg-paper sm:h-[28rem] lg:border-b-0 lg:border-r"
+      className="h-[20rem] overflow-auto border-b bg-paper sm:h-[28rem] lg:border-b-0 lg:border-r"
     >
       <pre className="py-2 font-mono text-xs leading-6">
         {lines.map((text, index) => {

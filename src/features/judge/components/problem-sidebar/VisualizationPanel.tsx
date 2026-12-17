@@ -41,7 +41,7 @@ export function VisualizationPanel({
         rows={3}
         spellCheck={false}
         placeholder={isPlayground ? "your input here…" : undefined}
-        className="panel w-full resize-y p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+        className="panel w-full resize-y p-2 font-mono text-base outline-none focus:ring-2 focus:ring-ring lg:text-xs"
       />
       {isPlayground && (
         <>
@@ -55,7 +55,7 @@ export function VisualizationPanel({
             rows={3}
             spellCheck={false}
             placeholder="Leave empty to just check it runs"
-            className="panel w-full resize-y p-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+            className="panel w-full resize-y p-2 font-mono text-base outline-none focus:ring-2 focus:ring-ring lg:text-xs"
           />
         </>
       )}
