@@ -9,6 +9,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
+    "test:complexity": "node --test tests/cpp-complexity.test.mjs",
     "format": "prettier --write ."
   },
   "dependencies": {
