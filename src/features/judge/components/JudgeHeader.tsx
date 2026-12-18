@@ -1,4 +1,4 @@
-import { FilePlus2, Keyboard } from "lucide-react";
+import { Activity, FilePlus2, Keyboard } from "lucide-react";
 import Link from "next/link";
 
 import { BackendDialog } from "@/features/judge/components/BackendDialog";
@@ -35,6 +35,12 @@ export function JudgeHeader({
           >
             <Keyboard className="size-4" />
             <kbd className="font-mono">?</kbd>
+          </Button>
+          <Button asChild size="sm" variant="outline" className="gap-1.5">
+            <Link href="/visualizer">
+              <Activity className="size-4" />
+              Visualizer
+            </Link>
           </Button>
           <Button asChild size="sm" variant="outline" className="gap-1.5">
             <Link href="/problems">

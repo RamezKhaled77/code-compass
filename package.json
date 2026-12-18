@@ -10,6 +10,9 @@
     "start": "next start",
     "lint": "eslint .",
     "test:complexity": "node --test tests/cpp-complexity.test.mjs",
+    "test:visualizer": "node --test tests/visualizer.test.mjs",
+    "test:structures": "node --test tests/structures.test.mjs",
+    "test:graph-lab": "node --test tests/graph-lab.test.mjs",
     "format": "prettier --write ."
   },
   "dependencies": {

@@ -46,7 +46,11 @@ export function useJudge() {
   useEffect(() => {
     const savedDrafts = loadDrafts();
     setDrafts(savedDrafts);
-    setCode(savedDrafts[DEFAULT_PROBLEM.id] ?? DEFAULT_PROBLEM.starter);
+    const requestedId = new URLSearchParams(window.location.search).get("problem");
+    const initial = BUILTIN_PROBLEMS.find((item) => item.id === requestedId) ?? DEFAULT_PROBLEM;
+    setProblemId(initial.id);
+    setCode(savedDrafts[initial.id] ?? initial.starter);
+    setTraceInput(initial.tests?.[0]?.input ?? "");
   }, []);
 
   // Read the controlled textarea at request time so Run and Visualize always
@@ -126,6 +130,8 @@ export function useJudge() {
 
   useEffect(() => {
     try {
+      const requestedId = new URLSearchParams(window.location.search).get("problem");
+      if (BUILTIN_PROBLEMS.some((item) => item.id === requestedId)) return;
       const raw = window.sessionStorage.getItem(TRACE_SESSION_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw) as Partial<TraceSession>;
