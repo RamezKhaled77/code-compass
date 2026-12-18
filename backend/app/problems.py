@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import json
-import os
-import sqlite3
 
-DB_PATH = os.environ.get("CPJUDGE_DB", os.path.join(os.path.dirname(__file__), "..", "cpjudge.db"))
+from .db import DB_PATH, connect, connection, ensure_column
 
 BUILTIN = [
     {
@@ -179,14 +177,8 @@ BUILTIN = [
 ]
 
 
-def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
 def init_db() -> None:
-    with connect() as conn:
+    with connection() as conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS problems (
@@ -213,8 +205,26 @@ def init_db() -> None:
                 results TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL,
+                username_lower TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                expires_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
             """
         )
+        # No FK here by design: submission attribution survives user deletion.
+        ensure_column(conn, "submissions", "user_id", "INTEGER NULL")
+        ensure_column(conn, "users", "recovery_code_hash", "TEXT")
         for p in BUILTIN:
             conn.execute(
                 "INSERT OR REPLACE INTO problems (id,title,difficulty,statement,starter,time_limit_ms,memory_mb)"
@@ -231,7 +241,7 @@ def init_db() -> None:
 
 
 def list_problems() -> list[dict]:
-    with connect() as conn:
+    with connection() as conn:
         rows = conn.execute("SELECT * FROM problems").fetchall()
     order = [p["id"] for p in BUILTIN]
     out = [dict(r) for r in rows]
@@ -240,7 +250,7 @@ def list_problems() -> list[dict]:
 
 
 def get_problem(problem_id: str, include_hidden: bool = False) -> dict | None:
-    with connect() as conn:
+    with connection() as conn:
         row = conn.execute("SELECT * FROM problems WHERE id = ?", (problem_id,)).fetchone()
         if not row:
             return None
@@ -253,10 +263,16 @@ def get_problem(problem_id: str, include_hidden: bool = False) -> dict | None:
     return problem
 
 
-def save_submission(problem_id: str, code: str, verdict: str, results: list[dict]) -> int:
-    with connect() as conn:
+def save_submission(
+    problem_id: str,
+    code: str,
+    verdict: str,
+    results: list[dict],
+    user_id: int | None = None,
+) -> int:
+    with connection() as conn:
         cur = conn.execute(
-            "INSERT INTO submissions (problem_id,code,verdict,results) VALUES (?,?,?,?)",
-            (problem_id, code, verdict, json.dumps(results)),
+            "INSERT INTO submissions (problem_id,code,verdict,results,user_id) VALUES (?,?,?,?,?)",
+            (problem_id, code, verdict, json.dumps(results), user_id),
         )
         return int(cur.lastrowid)

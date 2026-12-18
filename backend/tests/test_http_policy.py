@@ -151,6 +151,26 @@ def test_sandbox_unavailable_returns_503_on_submit(client, monkeypatch):
     assert "sandbox" in r.json()["detail"].lower()
 
 
+def test_container_start_failure_returns_503(client, monkeypatch):
+    """A daemon that rejects the request container fails closed with 503."""
+    import subprocess
+
+    import app.sandbox as sandbox
+
+    def start_fails(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args=[], returncode=125, stdout=b"", stderr=b"daemon unavailable"
+        )
+
+    monkeypatch.setattr(sandbox, "_docker", start_fails)
+    r = client.post(
+        "/api/submissions",
+        json={"code": "int main(){}", "problem_id": "sum-two"},
+    )
+    assert r.status_code == 503
+    assert "unavailable" in r.json()["detail"].lower()
+
+
 def test_sandbox_unavailable_returns_503_on_trace(client, monkeypatch):
     import app.sandbox as sandbox
 

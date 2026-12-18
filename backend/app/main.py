@@ -10,12 +10,12 @@ import asyncio
 import logging
 import os
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import problems as store
+from . import auth, auth_routes, problems as store
 from .sandbox import SandboxError, Workspace, compile_cpp, run_binary, trace_binary
 
 logger = logging.getLogger("cpjudge")
@@ -103,7 +103,21 @@ app.add_middleware(
     allow_origins=os.environ.get("CPJUDGE_ALLOW_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
+    allow_credentials=True,
 )
+app.include_router(auth_routes.router)
+
+
+@app.middleware("http")
+async def no_store_auth_responses(request: Request, call_next):
+    response = await call_next(request)
+    refresh_token = getattr(request.state, "session_refresh_token", None)
+    if refresh_token is not None:
+        auth_routes._set_session_cookie(response, refresh_token)
+    if request.url.path.startswith(("/api/auth/", "/api/admin/")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
 
 _semaphore = asyncio.Semaphore(CONCURRENCY)
 
@@ -125,6 +139,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 @app.on_event("startup")
 def _startup() -> None:
     store.init_db()
+    auth.purge_expired_sessions()
     # Loud, unmistakable banner whenever local (non-Docker) execution is armed.
     from .sandbox import LOCAL_EXEC_ALLOW, MODE
     if MODE == "local":
@@ -241,7 +256,7 @@ def api_problem(problem_id: str):
     return problem
 
 
-async def _judge(payload: SubmissionIn) -> dict:
+async def _judge(payload: SubmissionIn, user_id: int | None = None) -> dict:
     custom = payload.problem_id.startswith("custom-")
     if custom and payload.starter is not None and payload.tests is not None:
         # Enforce the inline test-case caps *before* compiling or running
@@ -289,15 +304,15 @@ async def _judge(payload: SubmissionIn) -> dict:
                 "output_truncated": run.output_truncated,
             })
 
-        store.save_submission(payload.problem_id, payload.code, verdict, results)
+        store.save_submission(payload.problem_id, payload.code, verdict, results, user_id=user_id)
         return {"verdict": verdict, "compiler_output": compiler_output, "results": results}
 
 
 @app.post("/api/submissions")
-async def api_submissions(payload: SubmissionIn):
+async def api_submissions(payload: SubmissionIn, user: dict | None = Depends(auth.optional_user)):
     async with _semaphore:
         try:
-            return await _judge(payload)
+            return await _judge(payload, user_id=user["id"] if user else None)
         except SandboxError as exc:
             raise HTTPException(503, str(exc)) from exc
 
@@ -321,6 +336,7 @@ async def api_trace(payload: TraceIn):
                 raise HTTPException(503, str(exc)) from exc
             trace.setdefault("steps", [])
             trace.setdefault("truncated", False)
+            trace.setdefault("stdout", "")
             trace["compiler_output"] = compiler_output
             trace["source"] = payload.code
             return trace

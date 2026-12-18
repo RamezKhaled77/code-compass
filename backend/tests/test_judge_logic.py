@@ -17,6 +17,24 @@ def _patch_pipeline(monkeypatch, run_result=None, compile_result=(True, "")):
         monkeypatch.setattr(main_mod, "run_binary", lambda *a, **k: run_result)
 
 
+def _trace_result(monkeypatch, *, returncode=0, stdout=b"", stderr=b""):
+    import subprocess
+    from types import SimpleNamespace
+
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "MODE", "docker")
+    proc = subprocess.CompletedProcess(
+        args=[], returncode=returncode, stdout=stdout, stderr=stderr
+    )
+    workspace = SimpleNamespace(
+        write=lambda *args: None,
+        set_memory=lambda *args: None,
+        execute=lambda *args, **kwargs: proc,
+    )
+    return sandbox.trace_binary(workspace, "", 100)
+
+
 @pytest.mark.parametrize(
     "run_result, expected_verdict",
     [
@@ -89,3 +107,163 @@ def test_missing_expected_normalized_to_empty_string(client, monkeypatch):
     assert body["verdict"] == "AC"
     assert body["results"][0]["expected"] == ""
     assert body["results"][0]["input"] == "5\n"
+
+
+def test_workspace_writes_source_and_stdin_as_utf8():
+    from pathlib import Path
+
+    import app.sandbox as sandbox
+
+    code = "int main() { return 0; } // em dash —; Arabic ش; emoji 🚀"
+    stdin_data = "input — ش 🚀"
+    with sandbox.Workspace(code) as ws:
+        workspace_dir = Path(ws.dir)
+        ws.write("input.txt", stdin_data)
+        assert (workspace_dir / "main.cpp").read_bytes() == code.encode("utf-8")
+        assert (workspace_dir / "input.txt").read_bytes() == stdin_data.encode("utf-8")
+    assert not workspace_dir.exists()
+
+
+def test_compile_cache_is_byte_bounded(monkeypatch, tmp_path):
+    """Committed cache entries are pruned to the configured byte budget."""
+    import os
+
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "COMPILE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(sandbox, "COMPILE_CACHE_MAX_BYTES", 1024)
+    monkeypatch.setattr(sandbox, "_IMAGE_ID", "test-image-id")
+    for index in range(3):
+        with sandbox.Workspace(f"int main() {{ return {index}; }}") as ws:
+            with open(os.path.join(ws.dir, "prog"), "wb") as binary:
+                binary.write(bytes([index + 1]) * 800)
+            sandbox._store_cached_compile(ws, "")
+
+    entries = list(tmp_path.glob("*.cache"))
+    assert entries
+    assert sum(entry.stat().st_size for entry in entries) <= 1024
+
+
+def test_cleanup_waits_for_inflight_container_start(monkeypatch, tmp_path):
+    """Cancellation cannot race a late docker-run ID assignment and leak it."""
+    import subprocess
+    import threading
+    import time
+
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "COMPILE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(sandbox, "_IMAGE_ID", "test-image-id")
+    start_entered = threading.Event()
+    allow_start = threading.Event()
+    removals = []
+
+    def fake_docker(args, timeout, stdin_data=None):
+        if args[0] == "run":
+            start_entered.set()
+            assert allow_start.wait(timeout=5), "test did not release docker run"
+            return subprocess.CompletedProcess(args, 0, stdout=b"container-123\n", stderr=b"")
+        if args[0] == "rm":
+            removals.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(sandbox, "_docker", fake_docker)
+    ws = sandbox.Workspace("int main() { return 0; }")
+    compile_results, errors = [], []
+
+    def compile_in_worker():
+        try:
+            compile_results.append(sandbox.compile_cpp(ws))
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=compile_in_worker)
+    worker.start()
+    assert start_entered.wait(timeout=5), "docker run was not entered"
+
+    cleaner = threading.Thread(target=ws.cleanup)
+    cleaner.start()
+    deadline = time.monotonic() + 5
+    while True:
+        with ws._state_lock:
+            closed = ws._closed
+        if closed:
+            break
+        assert time.monotonic() < deadline, "cleanup did not begin closing"
+        time.sleep(0.001)
+    assert cleaner.is_alive(), "cleanup returned before docker run finished"
+
+    allow_start.set()
+    worker.join(timeout=5)
+    cleaner.join(timeout=5)
+    assert not worker.is_alive() and not cleaner.is_alive()
+    assert not errors
+    assert compile_results == [(True, "")]
+    assert removals == [["rm", "-f", "container-123"]]
+
+    ws.cleanup()  # idempotent; no second removal or "no such container" error
+    assert removals == [["rm", "-f", "container-123"]]
+
+
+@pytest.mark.parametrize("returncode", [124, 137])
+def test_trace_inner_timeout_returns_structured_timeout(monkeypatch, returncode):
+    result = _trace_result(
+        monkeypatch,
+        returncode=returncode,
+        stdout=b'{"steps": [{"line": 1}]}',
+        stderr=b"timeout",
+    )
+    assert result == {
+        "steps": [],
+        "truncated": True,
+        "stdout": "",
+        "error": "Tracing timed out.",
+    }
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stderr", "expected_error"),
+    [
+        (1, b"gdb: startup failed\n", "gdb: startup failed"),
+        (2, b"", "Tracer exited with code 2 and produced no output."),
+    ],
+)
+def test_trace_empty_stdout_reports_process_error(
+    monkeypatch, returncode, stderr, expected_error
+):
+    result = _trace_result(
+        monkeypatch, returncode=returncode, stdout=b" \n\t", stderr=stderr
+    )
+    assert result == {
+        "steps": [],
+        "truncated": False,
+        "stdout": "",
+        "error": expected_error,
+    }
+
+
+def test_trace_invalid_json_reports_decode_failure(monkeypatch):
+    result = _trace_result(monkeypatch, stdout=b'{"steps": [')
+    assert result == {
+        "steps": [],
+        "truncated": False,
+        "stdout": "",
+        "error": "Tracer produced invalid or truncated output.",
+    }
+
+
+def test_trace_decodes_large_valid_json_without_clipping(monkeypatch):
+    import json
+
+    import app.sandbox as sandbox
+
+    payload = {
+        "steps": [{"line": 1}],
+        "truncated": False,
+        "stdout": "x" * sandbox.MAX_OUTPUT_BYTES,
+    }
+    raw = json.dumps(payload).encode()
+    assert len(raw) > sandbox.MAX_OUTPUT_BYTES
+
+    result = _trace_result(monkeypatch, stdout=raw)
+    assert result == payload

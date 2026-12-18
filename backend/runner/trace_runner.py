@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import time
 
 from pygdbmi.gdbcontroller import GdbController
 
@@ -115,11 +116,16 @@ class Tracer:
         # file and read back once the program has finished.
         self.stdout_path = os.path.join(os.path.dirname(os.path.abspath(input_path)),
                                         "trace_stdout.txt")
+        # The default 200ms per-command quiet wait dominates line tracing;
+        # 20ms is a better latency/reliability balance for short MI exchanges.
         self.gdb = GdbController(
-            command=["gdb", "--nx", "--quiet", "--interpreter=mi3"]
+            command=["gdb", "--nx", "--quiet", "--interpreter=mi3"],
+            time_to_check_for_additional_output_sec=0.02,
         )
         self.stdout_chunks = []
         self.exited = False
+        self._command_token = 0
+        self._pending_responses = []
         self._type_cache = {}
         self.current_function = ""
         # Source lines and, for each variable name, the source lines on which
@@ -131,10 +137,67 @@ class Tracer:
 
 
     def cmd(self, command, timeout=10):
+        """Return the current command's output plus unrelated async records.
+
+        Numeric MI tokens prevent a delayed result from being mistaken for the
+        current one. Tokenless console text belongs to the next result boundary;
+        notify/output records remain buffered in arrival order for the caller.
+        """
+        self._command_token += 1
+        token = self._command_token
+        deadline = time.monotonic() + timeout
+        responses = self._pending_responses
+        self._pending_responses = []
+
+        def own_result_index():
+            return next((
+                i for i, r in enumerate(responses)
+                if isinstance(r, dict) and r.get("type") == "result"
+                and r.get("token") == token
+            ), None)
+
         try:
-            return self.gdb.write(command, timeout_sec=timeout)
+            responses.extend(self.gdb.write(
+                f"{token}{command}", timeout_sec=timeout
+            ))
+            own_index = own_result_index()
+            while own_index is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._pending_responses = responses
+                    return []
+                responses.extend(self.gdb.get_gdb_response(
+                    timeout_sec=remaining
+                ))
+                own_index = own_result_index()
         except Exception:
+            # A timed-out command may still finish later; retain everything so
+            # its async output and stale result are handled by the next call.
+            self._pending_responses = responses + self._pending_responses
             return []
+
+        # Records after our result arrived later and belong to the next call.
+        self._pending_responses = (
+            responses[own_index + 1:] + self._pending_responses
+        )
+        unrelated, current, group = [], [], []
+        for response in responses[:own_index + 1]:
+            group.append(response)
+            if not (isinstance(response, dict)
+                    and response.get("type") == "result"):
+                continue
+            if response.get("token") == token:
+                current = group
+            else:
+                # Stale console text and result payloads belong to the older
+                # command; async records still need to reach the tracer loop.
+                unrelated.extend(
+                    item for item in group
+                    if not isinstance(item, dict)
+                    or item.get("type") not in ("console", "result")
+                )
+            group = []
+        return unrelated + current
 
     def setup(self):
         self.cmd("-gdb-set confirm off")
@@ -161,7 +224,7 @@ class Tracer:
         happen inside the sandbox), all variables remain unconditionally
         visible and tracing degrades gracefully to the old behaviour."""
         try:
-            with open(USER_SOURCE, encoding="utf-8") as fh:
+            with open(USER_SOURCE, encoding="utf-8", errors="replace") as fh:
                 self.source_lines = fh.read().splitlines()
         except OSError:
             self.source_lines = []
@@ -301,22 +364,24 @@ class Tracer:
     # ---- state extraction -------------------------------------------------
     def frames(self, retries=1):
         out = []
+        stack_seen = False
         for r in payloads(self.cmd("-stack-list-frames")):
             payload = r.get("payload")
             stack = payload.get("stack") if isinstance(payload, dict) else None
-            if not stack:
+            if stack is None:
                 continue
-            for f in stack:
-                out.append(
-                    {
-                        "function": f.get("func", "??"),
-                        "line": int(f["line"]) if f.get("line") else None,
-                        "file": f.get("file"),
-                    }
-                )
-        # gdb/MI answers can lag behind by one exchange; retry before deciding
-        # the inferior is gone.
-        if not out and retries > 0 and not self.exited:
+            stack_seen = True
+            out = [
+                {
+                    "function": f.get("func", "??"),
+                    "line": int(f["line"]) if f.get("line") else None,
+                    "file": f.get("file"),
+                }
+                for f in stack
+            ]
+        # Retry a missing stack response, but trust a valid empty stack: it
+        # means the inferior has exited rather than that an older stack won.
+        if not stack_seen and retries > 0 and not self.exited:
             return self.frames(retries - 1)
         return out
 
@@ -327,7 +392,7 @@ class Tracer:
         for r in payloads(self.cmd("-stack-list-variables --all-values")):
             payload = r.get("payload")
             variables = payload.get("variables") if isinstance(payload, dict) else None
-            if not variables:
+            if variables is None:
                 continue
             for v in variables:
                 name = v.get("name")
@@ -442,7 +507,7 @@ class Tracer:
             pass
 
         try:
-            with open(self.stdout_path) as fh:
+            with open(self.stdout_path, encoding="utf-8", errors="replace") as fh:
                 program_stdout = fh.read()
         except OSError:
             program_stdout = "".join(self.stdout_chunks)

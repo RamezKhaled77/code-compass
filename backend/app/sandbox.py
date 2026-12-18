@@ -1,14 +1,16 @@
-"""Docker-based sandbox: every compile/run/trace happens in a throwaway,
-network-less, memory- and CPU-limited container running as an unprivileged
-user. Nothing is ever compiled or executed on the host.
+"""Docker-based sandbox: each request gets a throwaway, network-less,
+memory- and CPU-limited container running as an unprivileged user. Compilation
+and executions share that container; nothing runs on the host in Docker mode.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
 
 IMAGE = os.environ.get("CPJUDGE_IMAGE", "cpjudge-runner")
@@ -33,6 +35,21 @@ TRACE_RUNNER = os.environ.get(
 )
 
 COMPILE_FLAGS = ["-std=c++17", "-g", "-O0", "-fno-omit-frame-pointer"]
+COMPILE_CACHE_DIR = os.environ.get(
+    "CPJUDGE_COMPILE_CACHE_DIR",
+    os.path.join(tempfile.gettempdir(), "cpjudge-compile-cache"),
+)
+COMPILE_CACHE_MAX_BYTES = int(os.environ.get("CPJUDGE_COMPILE_CACHE_MAX_BYTES", str(128 * 1024 * 1024)))
+_IMAGE_ID: str | None = None
+_REAP_AND_EXEC = (
+    "import os, signal, sys\n"
+    "me = os.getpid()\n"
+    "for name in os.listdir('/proc'):\n"
+    "    if name.isdigit() and int(name) not in (1, me):\n"
+    "        try: os.kill(int(name), signal.SIGKILL)\n"
+    "        except OSError: pass\n"
+    "os.execvp(sys.argv[1], sys.argv[1:])\n"
+)
 
 
 def _rlimits(memory_mb: int):
@@ -105,25 +122,10 @@ class RunResult:
     output_truncated: bool
 
 
-def _docker(workdir: str, args: list[str], memory: str, cpus: str, timeout: int,
+def _docker(args: list[str], timeout: float,
             stdin_data: str | None = None) -> subprocess.CompletedProcess:
-    cmd = [
-        "docker", "run", "-i", "--rm",
-        "--network", "none",
-        "--memory", memory,
-        "--memory-swap", memory,
-        "--cpus", cpus,
-        "--pids-limit", "128",
-        "--cap-drop", "ALL",
-        "--security-opt", "no-new-privileges",
-        "--read-only",
-        "--tmpfs", "/tmp:rw,size=32m,noexec",
-        "-v", f"{workdir}:/work",
-        "-w", "/work",
-        IMAGE,
-    ] + args
     return subprocess.run(
-        cmd,
+        ["docker", *args],
         input=(stdin_data or "").encode(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -137,22 +139,120 @@ def _clip(raw: bytes) -> tuple[str, bool]:
 
 
 class Workspace:
-    """Temp dir shared with the container, wiped afterwards."""
+    """Temp dir and one reusable Docker container, both wiped afterwards."""
 
     def __init__(self, code: str):
         self.dir = tempfile.mkdtemp(prefix="cpjudge-")
+        self._code = code
         os.chmod(self.dir, 0o777)
-        with open(os.path.join(self.dir, "main.cpp"), "w") as fh:
+        with open(os.path.join(self.dir, "main.cpp"), "w", encoding="utf-8") as fh:
             fh.write(code)
+        self._container_id: str | None = None
+        self._memory = "512m"
+        self._needs_reap = False
+        self._state_lock = threading.Lock()
+        self._startup_done = threading.Event()
+        self._startup_done.set()
+        self._closed = False
 
     def write(self, name: str, content: str) -> str:
         path = os.path.join(self.dir, name)
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             fh.write(content)
         os.chmod(path, 0o644)
         return "/work/" + name
 
+    def _start(self) -> None:
+        with self._state_lock:
+            if self._closed:
+                raise SandboxError(
+                    "Sandboxed execution is unavailable: request container is closed"
+                )
+            if self._container_id is not None:
+                return
+            self._startup_done.clear()
+        try:
+            try:
+                proc = _docker([
+                    "run", "-d", "--rm",
+                    "--network", "none",
+                    "--memory", self._memory,
+                    "--memory-swap", self._memory,
+                    "--cpus", "1",
+                    "--pids-limit", "128",
+                    "--cap-drop", "ALL",
+                    "--security-opt", "no-new-privileges",
+                    "--read-only",
+                    "--tmpfs", "/tmp:rw,size=32m,noexec",
+                    "-v", f"{self.dir}:/work",
+                    "-w", "/work",
+                    IMAGE,
+                    "sleep", "infinity",
+                ], timeout=15)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise SandboxError(
+                    "Sandboxed execution is unavailable: Docker is required"
+                ) from exc
+            container_id = proc.stdout.decode("utf-8", "replace").strip()
+            if proc.returncode != 0 or not container_id:
+                detail, _ = _clip(proc.stderr)
+                suffix = f": {detail.strip()}" if detail.strip() else ""
+                raise SandboxError(f"Sandboxed execution is unavailable{suffix}")
+            with self._state_lock:
+                self._container_id = container_id
+        finally:
+            self._startup_done.set()
+
+    def execute(self, args: list[str], timeout: float,
+                stdin_data: str | None = None) -> subprocess.CompletedProcess:
+        self._start()
+        command = args
+        if self._needs_reap:
+            # Python replaces itself with `timeout`, so reaping leftovers adds no
+            # extra Docker exec and cannot change the executed program's stdin.
+            command = ["python3", "-c", _REAP_AND_EXEC, *args]
+            self._needs_reap = False
+        return _docker(
+            ["exec", "-i", self._container_id, *command],
+            timeout=timeout,
+            stdin_data=stdin_data,
+        )
+
+    def set_memory(self, memory_mb: int) -> None:
+        """Retain the old per-operation cgroup limit despite container reuse."""
+        self._start()
+        memory = f"{memory_mb}m"
+        if memory == self._memory:
+            return
+        try:
+            proc = _docker([
+                "update", "--memory", memory, "--memory-swap", memory,
+                self._container_id,
+            ], timeout=10)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise SandboxError(
+                "Sandboxed execution is unavailable: Docker is required"
+            ) from exc
+        if proc.returncode != 0:
+            detail, _ = _clip(proc.stderr)
+            suffix = f": {detail.strip()}" if detail.strip() else ""
+            raise SandboxError(f"Sandbox memory limit could not be applied{suffix}")
+        self._memory = memory
+
     def cleanup(self):
+        with self._state_lock:
+            self._closed = True
+        # Cancellation returns the async request to this cleanup while its worker
+        # thread may still be starting Docker. Wait for that ID before deciding
+        # there is nothing to remove; _closed also prevents any later start.
+        self._startup_done.wait()
+        with self._state_lock:
+            container_id, self._container_id = self._container_id, None
+        if container_id is not None:
+            try:
+                _docker(["rm", "-f", container_id], timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                pass
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def __enter__(self):
@@ -162,9 +262,110 @@ class Workspace:
         self.cleanup()
 
 
+def _image_id() -> str | None:
+    """Resolve once per backend process; image changes normally accompany a restart."""
+    global _IMAGE_ID
+    if _IMAGE_ID is None:
+        try:
+            proc = _docker(["image", "inspect", "--format", "{{.Id}}", IMAGE], timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode == 0:
+            image_id = proc.stdout.decode("utf-8", "replace").strip()
+            if image_id:
+                _IMAGE_ID = image_id
+    return _IMAGE_ID
+
+
+def _cache_path(ws: Workspace) -> str | None:
+    image_id = _image_id()
+    if image_id is None or COMPILE_CACHE_MAX_BYTES <= 0:
+        return None
+    digest = hashlib.sha256()
+    digest.update(image_id.encode())
+    for flag in COMPILE_FLAGS:
+        digest.update(b"\0")
+        digest.update(flag.encode())
+    digest.update(b"\0")
+    digest.update(ws._code.encode("utf-8"))
+    return os.path.join(COMPILE_CACHE_DIR, digest.hexdigest() + ".cache")
+
+
+def _load_cached_compile(ws: Workspace) -> tuple[bool, str] | None:
+    path = _cache_path(ws)
+    if path is None:
+        return None
+    try:
+        with open(path, "rb") as cached:
+            size = cached.read(4)
+            if len(size) != 4:
+                return None
+            stderr_size = int.from_bytes(size, "big")
+            if stderr_size > MAX_OUTPUT_BYTES * 3:
+                return None
+            stderr = cached.read(stderr_size).decode("utf-8", "replace")
+            with open(os.path.join(ws.dir, "prog"), "wb") as output:
+                shutil.copyfileobj(cached, output)
+        os.chmod(os.path.join(ws.dir, "prog"), 0o755)
+        return True, stderr
+    except OSError:
+        return None
+
+
+def _store_cached_compile(ws: Workspace, stderr: str) -> None:
+    """Atomically cache one binary plus its diagnostics, then enforce a byte cap."""
+    path = _cache_path(ws)
+    if path is None:
+        return
+    temp_path = None
+    try:
+        os.makedirs(COMPILE_CACHE_DIR, exist_ok=True)
+        fd, temp_path = tempfile.mkstemp(prefix=".tmp-", dir=COMPILE_CACHE_DIR)
+        stderr_bytes = stderr.encode("utf-8")
+        with os.fdopen(fd, "wb") as output:
+            output.write(len(stderr_bytes).to_bytes(4, "big"))
+            output.write(stderr_bytes)
+            with open(os.path.join(ws.dir, "prog"), "rb") as binary:
+                shutil.copyfileobj(binary, output)
+        os.replace(temp_path, path)
+        temp_path = None
+
+        entries = []
+        for name in os.listdir(COMPILE_CACHE_DIR):
+            if not name.endswith(".cache"):
+                continue
+            entry = os.path.join(COMPILE_CACHE_DIR, name)
+            try:
+                stat = os.stat(entry)
+                entries.append((stat.st_mtime, stat.st_size, entry))
+            except OSError:
+                pass
+        total = sum(size for _, size, _ in entries)
+        for _, size, entry in sorted(entries):
+            if total <= COMPILE_CACHE_MAX_BYTES:
+                break
+            try:
+                os.remove(entry)
+                total -= size
+            except OSError:
+                pass
+    except OSError:
+        pass
+    finally:
+        if temp_path is not None:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
 def compile_cpp(ws: Workspace) -> tuple[bool, str]:
     """Returns (ok, compiler_stderr)."""
     _ensure_local_allowed()
+    if MODE != "local":
+        cached = _load_cached_compile(ws)
+        if cached is not None:
+            return cached
     try:
         if MODE == "local":
             proc = _local(
@@ -174,11 +375,8 @@ def compile_cpp(ws: Workspace) -> tuple[bool, str]:
                 timeout=COMPILE_TIMEOUT,
             )
         else:
-            proc = _docker(
-                ws.dir,
+            proc = ws.execute(
                 ["timeout", str(COMPILE_TIMEOUT), "g++", *COMPILE_FLAGS, "main.cpp", "-o", "prog"],
-                memory="512m",
-                cpus="1",
                 timeout=COMPILE_TIMEOUT + 10,
             )
     except subprocess.TimeoutExpired:
@@ -187,7 +385,10 @@ def compile_cpp(ws: Workspace) -> tuple[bool, str]:
         raise SandboxError("Compiler sandbox is not available on this host") from exc
 
     stderr, _ = _clip(proc.stderr)
-    return proc.returncode == 0, stderr
+    ok = proc.returncode == 0
+    if ok and MODE != "local":
+        _store_cached_compile(ws, stderr)
+    return ok, stderr
 
 
 def run_binary(ws: Workspace, stdin_data: str, time_limit_s: float,
@@ -204,14 +405,17 @@ def run_binary(ws: Workspace, stdin_data: str, time_limit_s: float,
                 stdin_data=stdin_data,
             )
         else:
-            proc = _docker(
-                ws.dir,
-                ["timeout", "-s", "KILL", str(time_limit_s), "./prog"],
-                memory=f"{memory_mb}m",
-                cpus="1",
-                timeout=hard + 10,
-                stdin_data=stdin_data,
-            )
+            # Reap in the next test's exec, not after the final one: request
+            # cleanup already destroys the container and any remaining processes.
+            try:
+                ws.set_memory(memory_mb)
+                proc = ws.execute(
+                    ["timeout", "-s", "KILL", str(time_limit_s), "./prog"],
+                    timeout=hard + 10,
+                    stdin_data=stdin_data,
+                )
+            finally:
+                ws._needs_reap = True
     except subprocess.TimeoutExpired:
         return RunResult(-1, "", "", True, False)
     except FileNotFoundError as exc:  # docker binary missing at run time
@@ -243,12 +447,10 @@ def trace_binary(ws: Workspace, stdin_data: str, max_steps: int,
                 timeout=timeout_s,
             )
         else:
-            proc = _docker(
-                ws.dir,
+            ws.set_memory(memory_mb)
+            proc = ws.execute(
                 ["timeout", "-s", "KILL", str(timeout_s), "python3", "/opt/trace_runner.py",
                  "/work/prog", "/work/input.txt", str(max_steps)],
-                memory=f"{memory_mb}m",
-                cpus="1",
                 timeout=timeout_s + 15,
             )
     except subprocess.TimeoutExpired:
@@ -259,11 +461,22 @@ def trace_binary(ws: Workspace, stdin_data: str, max_steps: int,
             "Sandboxed execution is unavailable: Docker is required"
         ) from exc
 
+    if proc.returncode in (124, 137):
+        return {"steps": [], "truncated": True, "stdout": "",
+                "error": "Tracing timed out."}
 
-    raw, _ = _clip(proc.stdout)
+    # The subprocess output is already buffered; clipping valid JSON here can
+    # discard the end of a large trace and make it look malformed.
+    raw = proc.stdout.decode("utf-8", "replace")
+    err, _ = _clip(proc.stderr)
+    if not raw.strip():
+        error = err.strip() or (
+            f"Tracer exited with code {proc.returncode} and produced no output."
+            if proc.returncode else "Tracer produced no output."
+        )
+        return {"steps": [], "truncated": False, "stdout": "", "error": error}
     try:
-        return json.loads(raw or "{}")
+        return json.loads(raw)
     except json.JSONDecodeError:
-        err, _ = _clip(proc.stderr)
         return {"steps": [], "truncated": False, "stdout": "",
-                "error": err or "Tracer produced no output."}
+                "error": err.strip() or "Tracer produced invalid or truncated output."}

@@ -8,6 +8,8 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+*.tsbuildinfo
+.next/
 dist
 dist-ssr
 .output
@@ -19,6 +21,7 @@ dist-ssr
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
+.venv/
 
 # Editor directories and files
 .vscode/*
@@ -41,3 +44,11 @@ opencode.json
 .impeccable/
 AGENTS.md
 test_api.py
+
+# Local product notes
+PRODUCT.md
+deploying.txt
+
+# SQLite WAL sidecars
+backend/cpjudge.db-wal
+backend/cpjudge.db-shm
