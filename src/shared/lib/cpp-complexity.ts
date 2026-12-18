@@ -53,13 +53,19 @@ function logarithm(value: Growth): Growth {
     }
   return result;
 }
+function squareRoot(value: Growth): Growth {
+  if (!value) return null;
+  return simplify(value.map((term) => new Map([...term].map(([key, power]) => [key, power / 2]))));
+}
 function format(value: Growth): string | null {
   if (!value) return null;
   const terms = value.map(
     (term) =>
       [...term]
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, power]) => (power === 1 ? key : `${key}^${power}`))
+        .map(([key, power]) =>
+          power === 1 ? key : power === 0.5 ? `sqrt(${key})` : `${key}^${power}`,
+        )
         .join(" · ") || "1",
   );
   return `O(${terms.join(" + ")})`;
@@ -108,7 +114,17 @@ function expression(tokens: Token[], env: Env): Growth {
     tokens = tokens.slice(1, -1);
   if (tokens.length === 1) {
     const t = tokens[0]!;
-    return number(t) ? constant() : identifier(t) ? (env.get(t) ?? factor(t)) : null;
+    return number(t) ? constant() : identifier(t) ? (env.has(t) ? env.get(t)! : factor(t)) : null;
+  }
+  if (
+    tokens.length === 5 &&
+    identifier(tokens[0]) &&
+    tokens[1] === "." &&
+    ["size", "length"].includes(tokens[2]!) &&
+    tokens[3] === "(" &&
+    tokens[4] === ")"
+  ) {
+    return env.get(`size:${tokens[0]}`) ?? null;
   }
   // Addition and multiplication of nonnegative size bounds.
   for (const op of ["+", "-", "*"]) {
@@ -120,6 +136,16 @@ function expression(tokens: Token[], env: Env): Growth {
     }
   }
   return null;
+}
+function assignScalars(stmt: Token[], env: Env): void {
+  const declaration = ["int", "long", "auto", "double", "float", "char", "bool"].includes(stmt[0]!);
+  for (const assignment of declaration ? split(stmt, ",") : [stmt]) {
+    const eq = assignment.indexOf("=");
+    if (eq > 0 && identifier(assignment[eq - 1]) && !assignment.includes("[")) {
+      const value = expression(assignment.slice(eq + 1), env);
+      if (value || declaration) env.set(assignment[eq - 1]!, value);
+    }
+  }
 }
 interface Update {
   kind: "linear" | "log";
@@ -220,6 +246,45 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           a[0] === parameter && a[1] === "/" && number(a[2]) && Number(a[2]) > 1 && a.length === 3,
       );
       const size = args[0] ?? null;
+      if (parameter && size && fn.body.includes("if") && selfCalls.length === 2) {
+        const first = firstArgs[0] ?? [];
+        const second = firstArgs[1] ?? [];
+        const calls = fn.body.flatMap((token, index) =>
+          token === name && fn.body[index + 1] === "(" ? [index] : [],
+        );
+        const between =
+          calls.length === 2 ? fn.body.slice(closeAt(fn.body, calls[0]! + 1) + 1, calls[1]!) : [];
+        const joined = between.length === 1 && between[0] === "+";
+        const step = (a: Token[]) =>
+          a.length === 3 && a[0] === parameter && a[1] === "-" && (a[2] === "1" || a[2] === "2");
+        const half = (a: Token[]) =>
+          a.length === 3 && a[0] === parameter && a[1] === "/" && a[2] === "2";
+        const simpleSize =
+          size.length === 1 && size[0]!.size === 1 ? [...size[0]!.entries()][0] : undefined;
+        const constantWork = cost.time?.length === 1 && cost.time[0]!.size === 0;
+        if (
+          joined &&
+          step(first) &&
+          step(second) &&
+          (first[2] === "1" || second[2] === "1") &&
+          simpleSize?.[1] === 1 &&
+          constantWork
+        ) {
+          const base = first[2] === "2" || second[2] === "2" ? "φ" : "2";
+          notes.add(
+            "Branching recursion and stack depth are included. φ denotes the golden ratio.",
+          );
+          return { time: factor(`${base}^${simpleSize[0]}`), space: product(size, cost.space) };
+        }
+        if (joined && half(first) && half(second)) {
+          const depth = logarithm(size);
+          notes.add("Balanced branching recursion and stack depth are included.");
+          return {
+            time: constantWork ? size : product(size, product(depth, cost.time)),
+            space: product(depth, cost.space),
+          };
+        }
+      }
       if (
         !parameter ||
         !size ||
@@ -246,6 +311,94 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
       }
       return i;
     }
+    // Recognize the usual two-bound binary search, including inclusive bounds.
+    // Require both branches to move a boundary toward the midpoint.
+    function binarySearchSize(header: Token[], body: Token[], env: Env): Growth {
+      const [left, comparison, right] = header;
+      if (
+        header.length !== 3 ||
+        !identifier(left) ||
+        !identifier(right) ||
+        left === right ||
+        !["<", "<="].includes(comparison!)
+      )
+        return null;
+      const statements =
+        body[0] === "{" && closeAt(body, 0) === body.length - 1 ? body.slice(1, -1) : body;
+      const firstEnd = statementEnd(statements, 0);
+      const declaration = statements.slice(0, firstEnd - 1);
+      const eq = declaration.indexOf("=");
+      const mid = declaration[eq - 1];
+      if (eq < 1 || !identifier(mid) || mid === left || mid === right) return null;
+      const midpoint = declaration.slice(eq + 1).join("");
+      if (
+        ![
+          `${left}+(${right}-${left})/2`,
+          `(${left}+${right})/2`,
+          `(${right}+${left})/2`,
+          `(${left}+${right})>>1`,
+          `(${right}+${left})>>1`,
+        ].includes(midpoint)
+      )
+        return null;
+      const lower = `${left}=${mid}+1`;
+      const upper = `${right}=${mid}${comparison === "<=" ? "-1" : ""}`;
+      type Path = "none" | "lower" | "upper" | "exit";
+      function paths(part: Token[]): Set<Path> | null {
+        if (part[0] === "{" && closeAt(part, 0) === part.length - 1) part = part.slice(1, -1);
+        let result = new Set<Path>(["none"]);
+        for (let i = 0; i < part.length;) {
+          let next: Set<Path> | null;
+          let end: number;
+          if (part[i] === "if" && part[i + 1] === "(") {
+            const conditionEnd = closeAt(part, i + 1);
+            const condition = part.slice(i + 2, conditionEnd);
+            if (
+              condition.some((token) => ["=", "++", "--", "+=", "-=", "*=", "/="].includes(token))
+            )
+              return null;
+            const thenEnd = statementEnd(part, conditionEnd + 1);
+            const yes = paths(part.slice(conditionEnd + 1, thenEnd));
+            const hasElse = part[thenEnd] === "else";
+            end = hasElse ? statementEnd(part, thenEnd + 1) : thenEnd;
+            const no = hasElse ? paths(part.slice(thenEnd + 1, end)) : new Set<Path>(["none"]);
+            if (!yes || !no) return null;
+            next = new Set([...yes, ...no]);
+          } else {
+            end = statementEnd(part, i);
+            if (end <= i) return null;
+            const statement = part.slice(i, end - 1).join("");
+            next =
+              statement === lower
+                ? new Set(["lower"])
+                : statement === upper
+                  ? new Set(["upper"])
+                  : part[i] === "return" || statement === "break"
+                    ? new Set(["exit"])
+                    : null;
+          }
+          if (!next) return null;
+          const combined = new Set<Path>();
+          for (const previous of result)
+            for (const current of next) {
+              if (previous === "exit") combined.add("exit");
+              else if (previous === "none") combined.add(current);
+              else if (current === "none") combined.add(previous);
+              else return null;
+            }
+          result = combined;
+          i = end;
+        }
+        return result;
+      }
+      const outcomes = paths(statements.slice(firstEnd));
+      if (!outcomes || outcomes.has("none") || !outcomes.has("lower") || !outcomes.has("upper"))
+        return null;
+      return sum(
+        env.has(left) ? env.get(left)! : factor(left),
+        env.has(right) ? env.get(right)! : factor(right),
+      );
+    }
     function block(body: Token[], env: Env, current: string, selfCalls: Token[][][]): Cost {
       let result = unit();
       for (let i = 0; i < body.length;) {
@@ -268,46 +421,89 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           const nested = new Map(env);
           let iterations: Growth = constant();
           if (t !== "if") {
-            const parts =
-              t === "for" ? split(header, ";") : [[], header, body.slice(end + 1, endBody)];
-            if (parts.length !== 3) return unknown("Range loops or unsupported loop syntax.");
-            const [init, condition, update] = parts as [Token[], Token[], Token[]];
-            const equals = init.indexOf("=");
-            const variable = equals > 0 ? init[equals - 1] : condition[0];
-            const comparison = condition.findIndex((x) => ["<", "<=", ">", ">=", "!="].includes(x));
-            if (!identifier(variable) || comparison !== 1 || condition[0] !== variable) {
-              return unknown("A loop bound could not be established.");
+            const range = t === "for" ? split(header, ":") : [];
+            if (range.length === 2 && range[1]?.length === 1) {
+              iterations = env.get(`size:${range[1][0]}`) ?? null;
+              if (!iterations) notes.add("The range size could not be established.");
+            } else {
+              const forParts = t === "for" ? split(header, ";") : [];
+              const binaryHeader =
+                t === "while"
+                  ? header
+                  : forParts.length === 3 && forParts[2]?.length === 0
+                    ? forParts[1]!
+                    : [];
+              if (t === "for" && binaryHeader.length) assignScalars(forParts[0]!, nested);
+              const interval = binaryHeader.length
+                ? binarySearchSize(binaryHeader, body.slice(end + 1, endBody), nested)
+                : null;
+              if (interval) {
+                const callsBefore = selfCalls.length;
+                const inner = block(body.slice(end + 1, endBody), nested, current, selfCalls);
+                if (selfCalls.length !== callsBefore)
+                  return unknown("Recursion inside a loop is unsupported.");
+                result = combine(result, {
+                  time: product(logarithm(interval), inner.time),
+                  space: inner.grows ? product(logarithm(interval), inner.space) : inner.space,
+                  grows: !!inner.grows,
+                });
+                i = endBody;
+                continue;
+              }
+              const parts =
+                t === "for" ? split(header, ";") : [[], header, body.slice(end + 1, endBody)];
+              if (parts.length !== 3) return unknown("Range loops or unsupported loop syntax.");
+              const [init, condition, update] = parts as [Token[], Token[], Token[]];
+              const equals = init.indexOf("=");
+              const variable = equals > 0 ? init[equals - 1] : condition[0];
+              const comparison = condition.findIndex((x) =>
+                ["<", "<=", ">", ">=", "!="].includes(x),
+              );
+              const squared =
+                condition[0] === variable &&
+                condition[1] === "*" &&
+                condition[2] === variable &&
+                comparison === 3;
+              if (
+                !identifier(variable) ||
+                (comparison !== 1 && !squared) ||
+                condition[0] !== variable
+              ) {
+                return unknown("A loop bound could not be established.");
+              }
+              const comparisonOp = condition[comparison];
+              const decreasing = [">", ">="].includes(comparisonOp!);
+              const rawBound = expression(condition.slice(comparison + 1), env);
+              const bound = squared ? squareRoot(rawBound) : rawBound;
+              let change = t === "for" ? loopUpdate(update, variable) : null;
+              if (t === "while") {
+                let statements = body.slice(end + 1, endBody);
+                if (statements[0] === "{") statements = statements.slice(1, -1);
+                const candidates = split(statements, ";")
+                  .map((part) => loopUpdate(part, variable))
+                  .filter((part): part is Update => !!part);
+                if (candidates.length === 1) change = candidates[0]!;
+              }
+              if (
+                !change ||
+                (squared && (change.kind !== "linear" || change.direction !== "up")) ||
+                comparisonOp === "!=" ||
+                change.direction !== (decreasing ? "down" : "up")
+              ) {
+                return unknown("A loop update or termination bound could not be established.");
+              }
+              if (change.kind === "log" && !decreasing && equals > 0 && init[equals + 1] === "0") {
+                return unknown("A multiplicative loop starts at zero.");
+              }
+              const initial =
+                equals > 0
+                  ? expression(init.slice(equals + 1), env)
+                  : (env.get(variable) ?? factor(variable));
+              const size = decreasing ? initial : bound;
+              if (!size) notes.add("A loop bound could not be established.");
+              iterations = change.kind === "log" ? logarithm(size) : size;
+              nested.set(variable, size);
             }
-            const comparisonOp = condition[comparison];
-            const decreasing = [">", ">="].includes(comparisonOp!);
-            const bound = expression(condition.slice(comparison + 1), env);
-            let change = t === "for" ? loopUpdate(update, variable) : null;
-            if (t === "while") {
-              let statements = body.slice(end + 1, endBody);
-              if (statements[0] === "{") statements = statements.slice(1, -1);
-              const candidates = split(statements, ";")
-                .map((part) => loopUpdate(part, variable))
-                .filter((part): part is Update => !!part);
-              if (candidates.length === 1) change = candidates[0]!;
-            }
-            if (
-              !change ||
-              comparisonOp === "!=" ||
-              change.direction !== (decreasing ? "down" : "up")
-            ) {
-              return unknown("A loop update or termination bound could not be established.");
-            }
-            if (change.kind === "log" && !decreasing && equals > 0 && init[equals + 1] === "0") {
-              return unknown("A multiplicative loop starts at zero.");
-            }
-            const initial =
-              equals > 0
-                ? expression(init.slice(equals + 1), env)
-                : (env.get(variable) ?? factor(variable));
-            const size = decreasing ? initial : bound;
-            if (!size) notes.add("A loop bound could not be established.");
-            iterations = change.kind === "log" ? logarithm(size) : size;
-            nested.set(variable, size);
           }
           const callsBefore = selfCalls.length;
           let inner = block(body.slice(end + 1, endBody), nested, current, selfCalls);
@@ -326,6 +522,20 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
               space: inner.grows ? product(iterations, inner.space) : inner.space,
               grows: !!inner.grows,
             };
+          if (t !== "if" && inner.grows) {
+            const loopBody = body.slice(end + 1, endBody);
+            for (let j = 0; j < loopBody.length - 2; j++) {
+              const container = loopBody[j];
+              if (
+                identifier(container) &&
+                loopBody[j + 1] === "." &&
+                ["push_back", "push"].includes(loopBody[j + 2]!)
+              ) {
+                const key = `size:${container}`;
+                if (env.has(key)) env.set(key, sum(env.get(key)!, inner.time));
+              }
+            }
+          }
           result = combine(result, inner);
           i = endBody;
           if (t === "if" && body[i] === "else") {
@@ -379,8 +589,6 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
             );
             local.space = sum(local.space, size);
             local.time = sum(local.time, size);
-          } else if (!stmt.includes("=")) {
-            // An empty vector has constant storage until it grows.
           }
         }
         for (let j = 1; j < stmt.length; j++) {
@@ -391,12 +599,14 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           )
             continue;
           let size: Growth = constant();
+          const arrayName = stmt[j - 1]!;
           while (stmt[j] === "[") {
             const end = closeAt(stmt, j);
             size = product(size, expression(stmt.slice(j + 1, end), env));
             j = end + 1;
           }
           local.space = sum(local.space, size);
+          env.set(`size:${arrayName}`, size);
         }
         for (let j = 0; j < stmt.length; j++) {
           if (!identifier(stmt[j]) || stmt[j + 1] !== "(") continue;
@@ -405,7 +615,11 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           const args = split(stmt.slice(j + 2, endCall), ",");
           const member = [".", "->"].includes(stmt[j - 1] ?? "");
           if (member) {
-            if (["push_back", "push"].includes(name)) local.grows = true;
+            if (["push_back", "push"].includes(name)) {
+              local.grows = true;
+              const key = `size:${stmt[j - 2]}`;
+              if (env.has(key)) env.set(key, sum(env.get(key)!, constant()));
+            }
             if (
               ![
                 "size",
@@ -475,6 +689,8 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
               `size:${varName}`,
               expression(split(stmt.slice(open + 1, closeAt(stmt, open)), ",")[0] ?? [], env),
             );
+          } else if (identifier(varName) && !stmt.includes("=")) {
+            env.set(`size:${varName}`, constant());
           }
         }
         for (let j = 0; j < stmt.length - 1; j++) {
@@ -485,17 +701,15 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
         }
         if (stmt[0] === "string" && identifier(stmt[1])) {
           env.set(`string:${stmt[1]}`, constant());
+          env.set(`size:${stmt[1]}`, constant());
         }
         for (let j = 0; j < stmt.length - 1; j++) {
           if (stmt[j] === ">>" && identifier(stmt[j + 1]) && env.has(`string:${stmt[j + 1]}`)) {
             local.space = sum(local.space, factor(stmt[j + 1]!));
+            env.set(`size:${stmt[j + 1]}`, factor(stmt[j + 1]!));
           }
         }
-        const eq = stmt.indexOf("=");
-        if (eq > 0 && identifier(stmt[eq - 1]) && !stmt.includes("[")) {
-          const value = expression(stmt.slice(eq + 1), env);
-          if (value) env.set(stmt[eq - 1]!, value);
-        }
+        assignScalars(stmt, env);
         result = combine(result, local);
         i = end;
       }
