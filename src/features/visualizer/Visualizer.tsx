@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-import { LearningHeader } from "@/features/learning/LearningHeader";
 import { Button } from "@/shared/components/ui/button";
 import {
   algorithms,
@@ -39,7 +38,6 @@ export function Visualizer() {
   const algorithm = algorithms.find((item) => item.id === selected)!;
   return (
     <main className="min-h-screen bg-background">
-      <LearningHeader current="/visualizer" />
       <div className="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-4">
         <div>
           <p className="font-mono text-xs font-semibold uppercase tracking-widest text-primary">

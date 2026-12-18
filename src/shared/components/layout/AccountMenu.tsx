@@ -19,8 +19,9 @@ import {
 import { Skeleton } from "@/shared/components/ui/skeleton";
 import { useSession } from "@/shared/hooks/use-session";
 import { showError } from "@/shared/lib/notifications";
+import { cn } from "@/shared/utils";
 
-export function AccountMenu() {
+export function AccountMenu({ compact = false }: { compact?: boolean }) {
   const router = useRouter();
   const { user, status, logout } = useSession();
   const [loggingOut, setLoggingOut] = useState(false);
@@ -42,17 +43,22 @@ export function AccountMenu() {
       <Skeleton
         role="status"
         aria-label={ACCOUNT_MENU_COPY.loading}
-        className="h-8 w-20 border border-ink/10 bg-paper"
+        className={cn("border border-ink/10 bg-paper", compact ? "size-8" : "h-8 w-20")}
       />
     );
   }
 
   if (status === "anonymous" || !user) {
     return (
-      <Button asChild size="sm" variant="outline" className="min-w-20 gap-1.5">
-        <Link href="/login">
+      <Button
+        asChild
+        size="sm"
+        variant="outline"
+        className={cn("gap-1.5", compact ? "size-8 min-w-0 px-0" : "min-w-20")}
+      >
+        <Link href="/login" aria-label={compact ? ACCOUNT_MENU_COPY.signIn : undefined}>
           <LogIn aria-hidden="true" />
-          {ACCOUNT_MENU_COPY.signIn}
+          {!compact && ACCOUNT_MENU_COPY.signIn}
         </Link>
       </Button>
     );
@@ -64,7 +70,7 @@ export function AccountMenu() {
         <Button
           size="sm"
           variant="outline"
-          className="h-8 gap-2 px-2"
+          className={cn("h-8 gap-2", compact ? "size-8 justify-center px-0" : "px-2")}
           aria-label={`Account menu for ${user.username}`}
         >
           <Avatar className="size-5 border border-ink">
@@ -72,7 +78,9 @@ export function AccountMenu() {
               {user.username.charAt(0).toUpperCase()}
             </AvatarFallback>
           </Avatar>
-          <span className="hidden max-w-28 truncate min-[420px]:inline">{user.username}</span>
+          {!compact && (
+            <span className="hidden max-w-28 truncate min-[420px]:inline">{user.username}</span>
+          )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent

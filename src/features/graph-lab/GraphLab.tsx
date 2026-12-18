@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { LearningHeader } from "@/features/learning/LearningHeader";
 import { Playback } from "@/features/learning/Playback";
 import { usePlayback } from "@/features/learning/usePlayback";
 import { Button } from "@/shared/components/ui/button";
@@ -153,7 +152,6 @@ export function GraphLab() {
 
   return (
     <main className="min-h-screen bg-background">
-      <LearningHeader current="/graph-lab" />
       <div className="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-4">
         <div>
           <p className="font-mono text-xs font-semibold uppercase tracking-widest text-primary">

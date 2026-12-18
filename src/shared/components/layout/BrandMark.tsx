@@ -3,9 +3,11 @@ import { cn } from "@/shared/utils";
 type BrandMarkProps = {
   size?: "sm" | "md";
   className?: string;
+  /** Applied to the text block, e.g. to hide it in a collapsed sidebar. */
+  textClassName?: string;
 };
 
-export function BrandMark({ size = "sm", className }: BrandMarkProps) {
+export function BrandMark({ size = "sm", className, textClassName }: BrandMarkProps) {
   const isMedium = size === "md";
 
   return (
@@ -20,7 +22,7 @@ export function BrandMark({ size = "sm", className }: BrandMarkProps) {
       >
         C
       </span>
-      <span className={cn("flex flex-col", isMedium ? "gap-0.5" : "leading-4")}>
+      <span className={cn("flex flex-col", isMedium ? "gap-0.5" : "leading-4", textClassName)}>
         <span className={cn("font-display text-sm font-bold", isMedium && "leading-none")}>
           CP Judge
         </span>

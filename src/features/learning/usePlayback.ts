@@ -31,4 +31,3 @@ export function usePlayback(length: number) {
   }
   return { index: Math.min(index, last), last, playing, speed, setSpeed, seek, reset, toggle };
 }
-

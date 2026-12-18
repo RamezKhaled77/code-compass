@@ -14,7 +14,6 @@ import {
   type GraphAlgorithm,
   type GraphFrame,
 } from "@/features/graph-lab/model";
-import { LearningHeader } from "@/features/learning/LearningHeader";
 import { Playback } from "@/features/learning/Playback";
 import { usePlayback } from "@/features/learning/usePlayback";
 import { algorithms, defaultValues, type AlgorithmId } from "@/features/visualizer/catalog";
@@ -30,7 +29,6 @@ export function Comparison() {
   const [mode, setMode] = useState<Mode>("Sorting");
   return (
     <main className="min-h-screen bg-background">
-      <LearningHeader current="/comparison" />
       <div className="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-4">
         <div>
           <p className="font-mono text-xs font-semibold uppercase tracking-widest text-primary">

@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 import { MotionConfig } from "motion/react";
 
-import { LearningHeader } from "@/features/learning/LearningHeader";
 import { Button } from "@/shared/components/ui/button";
 import {
   createStructure,
@@ -33,7 +32,6 @@ export function StructuresLab() {
   const [selected, setSelected] = useState<StructureKind>("stack");
   return (
     <main className="min-h-screen bg-background">
-      <LearningHeader current="/structures" />
       <div className="mx-auto max-w-7xl space-y-5 px-3 py-6 sm:px-4">
         <div>
           <p className="font-mono text-xs font-semibold uppercase tracking-widest text-primary">
