@@ -211,6 +211,93 @@ test("container parameters and balanced interval recursion", () => {
   assert.equal(recursive.time, "O(n)");
   assert.equal(recursive.space, "O(n)");
 });
+test("breadth-first and depth-first graph traversal", () => {
+  const setup = `vector<vector<int>> adj; vector<int> vis;
+    void build(int n,int m) {
+      adj.resize(n);vis.resize(n);
+      for(int i=0;i<m;i++){int u,v;cin>>u>>v;adj[u].push_back(v);}
+    }`;
+  const bfs = estimate(`${setup}
+    int main(){int n,m;cin>>n>>m;build(n,m);
+      queue<int> q;q.push(0);vis[0]=1;
+      while(!q.empty()){int u=q.front();q.pop();
+        for(int v:adj[u]){if(!vis[v]){vis[v]=1;q.push(v);}}
+      }
+    }`);
+  assert.equal(bfs.time, "O(n + m)", JSON.stringify(bfs));
+  assert.equal(bfs.space, "O(n + m)", JSON.stringify(bfs));
+  const dfs = estimate(`${setup}
+    void dfs(int u){vis[u]=1;for(int v:adj[u])if(!vis[v])dfs(v);}
+    int main(){int n,m;cin>>n>>m;build(n,m);
+      for(int i=0;i<n;i++)if(!vis[i])dfs(i);
+    }`);
+  assert.equal(dfs.time, "O(n + m)", JSON.stringify(dfs));
+  assert.equal(dfs.space, "O(n + m)", JSON.stringify(dfs));
+  const tree = estimate(`void dfs(int u,int p,vector<vector<int>>& adj){
+    for(int v:adj[u])if(v!=p)dfs(v,u,adj);
+  }int main(){int n,m;cin>>n>>m;vector<vector<int>> adj(n);
+    for(int i=0;i<m;i++){int u,v;cin>>u>>v;adj[u].push_back(v);}
+    dfs(0,-1,adj);
+  }`);
+  assert.equal(tree.time, "O(n + m)", JSON.stringify(tree));
+  assert.ok(tree.notes.some((note) => note.includes("acyclic")));
+});
+test("one- and two-dimensional memoization", () => {
+  const fib = estimate(`vector<int> dp;
+    int f(int n){if(n<=1)return n;if(dp[n]!=-1)return dp[n];
+      return dp[n]=f(n-1)+f(n-2);}
+    int main(){int n;cin>>n;dp.assign(n+1,-1);cout<<f(n);}`);
+  assert.equal(fib.time, "O(n)");
+  assert.equal(fib.space, "O(n)");
+  const table = estimate(`int n,W;vector<vector<int>> dp;
+    int solve(int i,int w){if(i==n)return 0;if(dp[i][w]!=-1)return dp[i][w];
+      return dp[i][w]=min(solve(i+1,w),solve(i+1,w-1));}
+    int main(){cin>>n>>W;dp.assign(n,vector<int>(W+1,-1));cout<<solve(0,W);}`);
+  assert.equal(table.time, "O(n · W)", JSON.stringify(table));
+  assert.equal(table.space, "O(n · W)", JSON.stringify(table));
+});
+test("bounded mutual recursion", () => {
+  const parity = estimate(`bool odd(int n);bool even(int n){if(n==0)return true;return odd(n-1);}
+    bool odd(int n){if(n==0)return false;return even(n-1);}
+    int main(){int n;cin>>n;cout<<even(n);}`);
+  assert.equal(parity.time, "O(n)", JSON.stringify(parity));
+  assert.equal(parity.space, "O(n)");
+  const half = estimate(`int b(int n);int a(int n){if(n<=1)return 0;return b(n/2);}
+    int b(int n){if(n<=1)return 0;return a(n/2);}
+    int main(){int n;cin>>n;cout<<a(n);}`);
+  assert.equal(half.time, "O(log(n))", JSON.stringify(half));
+  assert.equal(half.space, "O(log(n))");
+});
+test("stateless classes, captured lambdas and custom comparators", () => {
+  const solver = estimate(`class Solver{public:int f(int n){
+    int s=0;for(int i=0;i<n;i++)s+=i;return s;}};
+    int main(){int n;cin>>n;Solver s;cout<<s.f(n);}`);
+  assert.equal(solver.time, "O(n)");
+  assert.equal(solver.space, "O(1)");
+  const comparator = run(`int n;cin>>n;vector<int> a(n);
+    auto cmp=[&](int x,int y){for(int i=0;i<n;i++)cout<<i;return x>y;};
+    sort(a.begin(),a.end(),cmp);`);
+  assert.equal(comparator.time, "O(log(n) · n^2)", JSON.stringify(comparator));
+  assert.equal(comparator.space, "O(n)");
+  const recursive = estimate(`int main(){int n;cin>>n;
+    function<int(int)> f=[&](int x){if(x<=1)return x;return f(x-1);};
+    cout<<f(n);}`);
+  assert.equal(recursive.time, "O(n)", JSON.stringify(recursive));
+  assert.equal(recursive.space, "O(n)", JSON.stringify(recursive));
+});
+test("linked-list traversal and tree recursion", () => {
+  const list = estimate(`struct Node{int val;Node* next;};
+    int main(){int n;cin>>n;Node* head=nullptr;
+      for(int i=0;i<n;i++){Node* p=new Node;p->next=head;head=p;}
+      for(Node* p=head;p!=nullptr;p=p->next)cout<<p->val;}`);
+  assert.equal(list.time, "O(n)", JSON.stringify(list));
+  assert.equal(list.space, "O(n)", JSON.stringify(list));
+  const tree = estimate(`struct Node{int val;Node* left;Node* right;};
+    void dfs(Node* p){if(!p)return;dfs(p->left);dfs(p->right);}
+    int main(){Node* root=new Node;dfs(root);}`);
+  assert.equal(tree.time, "O(1)", JSON.stringify(tree));
+  assert.equal(tree.space, "O(h)", JSON.stringify(tree));
+});
 test("unsupported or unbounded constructs remain unknown", () => {
   for (const source of [
     "int main(){while(true){}}",
@@ -218,6 +305,8 @@ test("unsupported or unbounded constructs remain unknown", () => {
     "int f(int n){return f(n-1)+f(n-2);} int main(){f(10);}",
     "#define N 20\nint main(){}",
     "int main(){vector<vector<int>> a(3, unknown());}",
+    "class Solver{int state;public:int f(){return state;}};int main(){Solver s;}",
+    "int main(){int* p=new int[10];delete[] p;}",
   ]) {
     const result = estimate(source);
     assert.equal(result.time, null, source);

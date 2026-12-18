@@ -234,6 +234,8 @@ Run and Visualize compute a fresh source-based time and auxiliary-space estimate
 
 The analyzer recognizes counted, multiplicative, square-root, and nested loops, binary searches, container-draining and range loops, and direct, branching, and balanced interval recurrences. It tracks multidimensional vectors and arrays, ordered and unordered maps and sets, priority queues, deques, and lists. Common STL range algorithms use the known container size. Hash-table estimates use worst-case collision bounds, with expected constant-time operations noted separately. Symbols such as `n` and `m` represent input sizes or numeric bounds. Results are upper-bound estimates under standard amortized vector operations and constant-time scalar operations. They do not measure elapsed time or memory. Unsupported constructs and recurrences can produce an Unknown result. Arbitrary C++ complexity cannot be determined exactly from source in general.
 
+The analyzer also recognizes common adjacency-list BFS/DFS forms, parent-only DFS on trees, bounded memoization tables, stateless class methods, captured lambdas and sorting comparators, and acyclic linked-list or tree traversal. Graph traversal estimates assume vertices are marked when enqueued or visited. Parent-only DFS assumes an acyclic tree. Pointer-tree stack space uses `h` for height. Memoized table estimates assume valid nonnegative indices. Stateful classes, arbitrary pointer manipulation, indirect calls and unrecognized traversal shapes can still return Unknown.
+
 Run the analyzer tests with `pnpm test:complexity`.
 
 ### Trace — end-to-end flow
