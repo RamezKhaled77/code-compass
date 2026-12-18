@@ -263,6 +263,7 @@ export function useJudge() {
           verdict: "CE",
           compiler_output: result.compiler_output ?? "",
           results: [],
+          ...(result.complexity ? { complexity: result.complexity } : {}),
         });
         setSubmissionEngine(used);
         setTrace(null);

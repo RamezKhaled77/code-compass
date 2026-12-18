@@ -10,7 +10,12 @@ export function VerdictPanelContainer({ data }: { data: SubmissionResponse }) {
   const passed = data.results.filter((result) => result.status === "AC").length;
 
   if (data.verdict === "CE") {
-    return <CompileErrorPanel compilerOutput={data.compiler_output} />;
+    return (
+      <div className="space-y-3">
+        <CompileErrorPanel compilerOutput={data.compiler_output} />
+        {data.complexity && <ComplexityPanel estimate={data.complexity} />}
+      </div>
+    );
   }
 
   return (

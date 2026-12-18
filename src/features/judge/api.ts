@@ -34,12 +34,12 @@ export const engine = {
       const starter = isCustomProblem(problem.id) ? problem.starter : undefined;
       const tests = isCustomProblem(problem.id) ? problem.tests : undefined;
       const result = await api.submit(code, problem.id, starter, tests);
-      if (result.verdict !== "CE") result.complexity = estimateCppComplexity(code);
+      result.complexity = estimateCppComplexity(code);
       return { result, engine: "backend" };
     }
     const { judgeCode } = await import("@/shared/lib/cpp-interpreter");
     const result = judgeCode(code, problem.tests ?? []);
-    if (result.verdict !== "CE") result.complexity = estimateCppComplexity(code);
+    result.complexity = estimateCppComplexity(code);
     return { result, engine: "browser" };
   },
   async trace(
@@ -50,12 +50,12 @@ export const engine = {
   ): Promise<{ result: TraceResponse; engine: "backend" | "browser" }> {
     if (useBackend) {
       const result = await api.trace(code, input, maxSteps);
-      if (result.verdict !== "CE") result.complexity = estimateCppComplexity(code);
+      result.complexity = estimateCppComplexity(code);
       return { result, engine: "backend" };
     }
     const { traceCode } = await import("@/shared/lib/cpp-interpreter");
     const result = traceCode(code, input, maxSteps);
-    if (result.verdict !== "CE") result.complexity = estimateCppComplexity(code);
+    result.complexity = estimateCppComplexity(code);
     return { result, engine: "browser" };
   },
 };
