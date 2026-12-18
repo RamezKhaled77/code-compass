@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { BrandMark } from "@/shared/components/layout/BrandMark";
 import { cn } from "@/shared/utils";
 
 type StatusPageShellProps = {
@@ -23,15 +24,7 @@ export function StatusPageShell({ children, visual, visualClassName }: StatusPag
             href="/"
             className="group inline-flex items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-band"
           >
-            <span className="grid size-9 place-items-center border-[1.5px] border-ink bg-primary font-display text-sm font-bold text-primary-foreground shadow-hard-sm transition-transform group-hover:-translate-y-0.5">
-              C
-            </span>
-            <span className="flex flex-col gap-0.5">
-              <span className="font-display text-sm font-bold leading-none">CP Judge</span>
-              <span className="text-[10px] leading-none text-muted-foreground">
-                &amp; Visual Tracer · C++
-              </span>
-            </span>
+            <BrandMark size="md" />
           </Link>
         </div>
       </header>

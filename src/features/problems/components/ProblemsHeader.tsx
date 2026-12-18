@@ -1,6 +1,7 @@
 import { ArrowLeft, Download, Upload } from "lucide-react";
 import Link from "next/link";
 
+import { AccountMenu } from "@/shared/components/layout/AccountMenu";
 import { Button } from "@/shared/components/ui/button";
 
 export function ProblemsHeader({
@@ -39,6 +40,7 @@ export function ProblemsHeader({
           <Button size="sm" variant="outline" className="gap-1.5" onClick={onExport}>
             <Download className="size-4" /> Export
           </Button>
+          <AccountMenu />
         </div>
       </div>
     </header>

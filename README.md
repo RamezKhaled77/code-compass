@@ -6,6 +6,7 @@
 
 - **Frontend** (`src/`): Next.js 16.5.1 (App Router) + React 19 + TypeScript 5.8; Tailwind CSS v4 via `@tailwindcss/postcss` (`postcss.config.mjs`); shadcn/ui + Radix primitives (`components.json`, RSC mode); Monaco editor via `@monaco-editor/react`.
 - **Backend** (`backend/`): FastAPI 0.115.6 + uvicorn 0.34.0 + Pydantic 2.10.4; SQLite storage via Python's stdlib `sqlite3` (`backend/cpjudge.db`).
+- **Authentication**: username/password accounts using stdlib `hashlib.scrypt` and SQLite-backed sessions; no new runtime dependencies.
 - **Execution / tracing**: the `cpjudge-runner` Docker sandbox image (`backend/runner/`) with `g++` (`-std=c++17 -g -O0 -fno-omit-frame-pointer`), `gdb` in MI mode, and `python3` + `pygdbmi` 0.11.0.0.
 - **Package manager**: pnpm — `pnpm-lock.yaml` is the only lockfile; run `corepack enable` if pnpm is not installed.
 - **Tests**: pytest 9.1.1 + httpx 0.28.1 (`backend/requirements-dev.txt`).
@@ -76,7 +77,13 @@ Other scripts: `pnpm lint`, `pnpm format`; typecheck has no script — run `pnpm
 
 By default the frontend uses a **same-origin proxy**: the browser calls `/api/...` and `next.config.ts` rewrites `/api/:path*` to `${process.env.BACKEND_URL ?? "http://localhost:8000"}/api/:path*` on the Next server. `BACKEND_URL` is a server-side env var for the Next server (leave it unset to use `http://localhost:8000`). With the backend on port 8000, no Backend dialog setup is needed.
 
-To connect the browser **directly** to FastAPI instead, open the app, click **Backend**, paste the API base URL (e.g. `http://localhost:8000`) and _Save & test_. The override is stored in `localStorage` (`cpjudge.backend-url`) in that browser only; requests then go straight from the browser to `${base}${path}`, subject to FastAPI CORS (`CPJUDGE_ALLOW_ORIGINS`, default `*`). Clear the override to return to the same-origin proxy.
+To connect the browser **directly** to FastAPI instead, open the app, click **Backend**, paste the API base URL (e.g. `http://localhost:8000`) and _Save & test_. The override is stored in `localStorage` (`cpjudge.backend-url`) in that browser only; requests then go straight from the browser to `${base}${path}`, subject to FastAPI CORS (`CPJUDGE_ALLOW_ORIGINS`, default `*`). Clear the override to return to the same-origin proxy, which needs no CORS setup. FastAPI sends `Access-Control-Allow-Credentials: true`. For reliable cookie authentication in direct-override mode, set `CPJUDGE_ALLOW_ORIGINS` to the explicit frontend origin (comma-separate multiple origins) before starting the backend:
+
+```powershell
+$env:CPJUDGE_ALLOW_ORIGINS = "http://localhost:3000"
+```
+
+With the default wildcard, a request without an existing `Cookie` header receives `Access-Control-Allow-Origin: *`, which browsers reject for credentialed requests; when a cookie is present, Starlette reflects the request origin instead. An explicit origin therefore covers the initial register/login/recovery response as well as later requests.
 
 Engine selection lives in `src/features/judge/api.ts`: when the backend path is healthy (proxy or direct override), `engine.submit` / `engine.trace` call the API (`engine: "backend"`); otherwise they dynamically import `src/shared/lib/cpp-interpreter.ts` (`engine: "browser"`, approximate). `EngineBadge` shows which engine produced a result.
 
@@ -115,13 +122,13 @@ Run from `backend/` with the Python venv active:
 
 ```bash
 pip install -r requirements-dev.txt     # adds pytest + httpx
-python -m pytest                       # full suite: 62 tests, ~2.5 min
-python -m pytest -m "not docker"       # fast subset: 33 tests, ~1s, no Docker needed
+python -m pytest                       # full suite: 126 tests, ~2.5 min
+python -m pytest -m "not docker"       # fast subset: 93 tests, no Docker needed
 python -m pytest -m "not slow"         # skip the slow security probes
 python -m pytest tests/test_judge_logic.py::test_name -q   # single test
 ```
 
-- 62 tests collected: 33 `not docker`, 29 Docker-marked (2 of them `slow`).
+- 126 tests collected: 93 `not docker`, 33 Docker-marked (2 of them `slow`).
 - Docker-marked tests **skip automatically** (with a reason, not a failure) when the Docker daemon or `cpjudge-runner` image is missing.
 - `conftest.py` points `CPJUDGE_DB` at a temp dir before importing the app, so tests never touch the tracked `backend/cpjudge.db`. Pytest may create untracked `backend/tests/__pycache__/` — do not commit it; `backend/cpjudge.db` and existing `__pycache__/*.pyc` are tracked, so avoid churning them.
 - `cpjudge-api` installs only `requirements.txt` and copies only `app/` (not tests), so run pytest from a local venv rather than the API container.
@@ -147,6 +154,9 @@ code-compass/
     ├── README.md                 backend-focused notes + API examples
     ├── app/
     │   ├── main.py               FastAPI app: routes, middleware, error policy, judge/trace handlers
+    │   ├── db.py                 shared SQLite connection (WAL, busy timeout, FKs) + additive columns
+    │   ├── auth.py               scrypt passwords, hashed sessions, rate limiting, auth dependencies
+    │   ├── auth_routes.py        auth + admin endpoints and session-cookie handling
     │   ├── problems.py           built-in problems (13) + SQLite schema/seeding + queries
     │   └── sandbox.py            _docker/_local exec, rlimits, Workspace, compile/run/trace
     ├── runner/
@@ -156,9 +166,11 @@ code-compass/
     └── tests/
         ├── conftest.py           throwaway CPJUDGE_DB env + Docker-detection/skip hook
         ├── helpers.py            request builders + shared C++ snippets
+        ├── test_auth.py          auth/recovery/sessions/admin, rate limits, proxy/CORS + ownership
         ├── test_http_policy.py   status-code contract, body limits, local gate
         ├── test_judge_logic.py   verdict mapping (sandbox stubbed)
         ├── test_judge_docker.py  real-Docker judge: 13 built-ins, stdin, masking, TLE/RE
+        ├── test_trace_runner.py  deterministic tracer units (delayed gdb-MI records + UTF-8)
         ├── test_tracer.py        gdb tracer semantics (recursion, shadows, maps, indexes)
         └── test_sandbox_isolation.py   slow security probes (network none, OOM)
 src/
@@ -166,8 +178,15 @@ src/
 │   ├── layout.tsx / globals.css  root layout + global styles/fonts
 │   ├── page.tsx                  / — renders JudgeContainer via features/judge
 │   ├── problems/page.tsx         /problems — renders ProblemsContainer via features/problems
+│   ├── login/page.tsx / register/page.tsx   /login + /register — render auth containers
+│   ├── forgot-password/page.tsx  /forgot-password — recovery-code password reset
 │   └── error.tsx / global-error.tsx / not-found.tsx   route error / 404 states
 ├── features/
+│   ├── auth/                     username/password sign-in, registration + recovery feature
+│   │   ├── components/           auth containers + login/register/recovery forms, recovery-code/
+│   │   ├── hooks/                auth-form validation and submission
+│   │   ├── constants.ts / types.ts
+│   │   └── index.ts              public surface (Login/Register/ForgotPasswordContainer)
 │   ├── judge/                    judging + tracing feature
 │   │   ├── api.ts                typed API client + engine facade (backend vs browser)
 │   │   ├── hooks/useJudge.ts     judge/trace state, backend health check, persistence, shortcuts
@@ -181,17 +200,20 @@ src/
 │       ├── constants.ts / utils.ts
 │       └── index.ts              public surface (ProblemsContainer)
 ├── services/
-│   └── api.ts                    base fetch wrapper, ApiError, backend URL resolution
+│   ├── api.ts                    base fetch wrapper, ApiError, backend URL resolution, cookies
+│   └── auth.ts                   login/register/recover/logout/me API client
 └── shared/
     ├── components/
     │   ├── ui/                   ~40 shadcn-style Radix primitives (button, dialog, tabs, …)
     │   ├── code-editor/          CodeEditorContainer / MonacoEditor + theme toggle
+    │   ├── auth/AuthProvider.tsx session bootstrap + AuthSessionContext provider
+    │   ├── layout/               BrandMark + AccountMenu
     │   └── error/ErrorFallback.tsx
-    ├── hooks/use-mobile.tsx
+    ├── hooks/                    use-mobile.tsx + use-session.ts auth context
     ├── lib/
     │   ├── cpp-interpreter.ts    in-browser C++ interpreter (Judge + Trace fallback)
     │   └── custom-problems.ts    localStorage CRUD + import/export for problem authoring
-    ├── types/cp.ts               shared TS types (Verdict, TraceStep, TraceArray, …)
+    ├── types/                    cp.ts judge/trace types + auth.ts user/session types
     └── utils.ts                  class-name + small helpers
 ```
 
@@ -219,24 +241,68 @@ src/
 5. **Response** — HTTP 200 `TraceResponse` (`steps[]`, `truncated`, `stdout`, `source`, `compiler_output`).
 6. **Frontend** stores the trace (+ `source` + `engine` + `problemTitle`) in `sessionStorage` for reload persistence, then `TracePlayerContainer` (`src/features/judge/components/trace-player/`) renders it: scrubber/playback, source highlighting, Variables/Call Stack/Data Structures tabs. `DataStructuresPanel` highlights the exact accessed index and renders maps/sets/stacks properly from `indexable`/`keys`.
 
-### Data model (`backend/app/problems.py`)
+### Data model (`backend/app/problems.py`, `backend/app/db.py`)
 
 - `problems(id PK, title, difficulty, statement, starter, time_limit_ms, memory_mb)`
 - `tests(id, problem_id FK, input, expected, hidden)`
-- `submissions(id, problem_id, code, verdict, results JSON, created_at)`
-- Seeded on boot from `BUILTIN` (13 problems: sum-two, reverse-array, fib-recursive, binary-search, two-sum, … most-frequent-value).
+- `submissions(id, problem_id, code, verdict, results JSON, created_at, user_id NULL)` — `user_id` is `NULL` for anonymous submissions.
+- `users(id, username, username_lower UNIQUE, password_hash, created_at, recovery_code_hash NULL)` — accounts created before recovery shipped have a `NULL` code hash.
+- `sessions(token_hash PK, user_id FK, created_at, expires_at, last_seen_at)`
+- Problems are seeded on boot from `BUILTIN` (13 problems: sum-two, reverse-array, fib-recursive, binary-search, two-sum, … most-frequent-value). Boot also creates the auth tables and uses additive `ensure_column` migrations to add `submissions.user_id` and `users.recovery_code_hash` to existing databases without dropping rows.
+- The shared connection enables foreign keys, a 5000 ms busy timeout, and WAL journaling. WAL can create `backend/cpjudge.db-wal` and `backend/cpjudge.db-shm` beside the database.
 
-### Endpoints (`backend/app/main.py`)
+### Endpoints (`backend/app/main.py`, `backend/app/auth_routes.py`)
 
-| Endpoint             | Method | Request                                | Response                                                        |
-| -------------------- | ------ | -------------------------------------- | --------------------------------------------------------------- |
-| `/api/health`        | GET    | —                                      | `{"ok": true}`                                                  |
-| `/api/problems`      | GET    | —                                      | `Problem[]` (public fields, no hidden tests)                    |
-| `/api/problems/{id}` | GET    | —                                      | `Problem` + **public** tests (hidden omitted)                   |
-| `/api/submissions`   | POST   | `{code, problem_id, starter?, tests?}` | `{verdict, compiler_output, results[]}`                         |
-| `/api/trace`         | POST   | `{code, input, max_steps}`             | `{steps[], truncated, stdout, error?, source, compiler_output}` |
+| Endpoint                                     | Method | Request                                | Success response                                                             | Route-specific errors                                                          |
+| -------------------------------------------- | ------ | -------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `/api/health`                                | GET    | —                                      | **200** `{"ok": true}`                                                       | —                                                                              |
+| `/api/problems`                              | GET    | —                                      | **200** `Problem[]` (public fields, no hidden tests)                         | —                                                                              |
+| `/api/problems/{id}`                         | GET    | —                                      | **200** `Problem` + **public** tests (hidden omitted)                        | 404 unknown problem                                                            |
+| `/api/submissions`                           | POST   | `{code, problem_id, starter?, tests?}` | **200** `{verdict, compiler_output, results[]}`                              | 400 invalid custom tests; 404 unknown problem; 503 sandbox unavailable         |
+| `/api/trace`                                 | POST   | `{code, input, max_steps}`             | **200** `{steps[], truncated, stdout, error?, source, compiler_output}`      | 503 sandbox unavailable                                                        |
+| `/api/auth/register`                         | POST   | `{username, password}`                 | **201** `{user: {id, username, created_at}, recovery_code}` + session cookie | 400 invalid username/password; 409 username taken; 429 rate limited            |
+| `/api/auth/login`                            | POST   | `{username, password}`                 | **200** `{user: {id, username, created_at}}` + session cookie                | 401 invalid credentials; 429 rate limited                                      |
+| `/api/auth/recover`                          | POST   | `{username, recovery_code, password}`  | **200** `{user: {id, username, created_at}}` + session cookie                | 400 invalid new password; 401 invalid username/recovery code; 429 rate limited |
+| `/api/auth/logout`                           | POST   | —                                      | **200** `{"ok": true}` + cleared cookie                                      | —                                                                              |
+| `/api/auth/me`                               | GET    | —                                      | **200** `{user: {id, username, created_at}}`                                 | 401 not signed in                                                              |
+| `/api/admin/users`                           | GET    | —                                      | **200** `{users: [{id, username, created_at}, ...]}`                         | 401 not signed in; 403 not an admin                                            |
+| `/api/admin/users/{username}/reset-password` | POST   | `{password}`                           | **200** `{"ok": true}`; revokes that user's sessions                         | 400 invalid password; 401 not signed in; 403 not an admin; 404 unknown user    |
+| `/api/admin/users/{username}`                | DELETE | —                                      | **200** `{"ok": true}`; deletes the user and their sessions                  | 401 not signed in; 403 not an admin; 404 unknown user                          |
 
-**Error body shape.** Every non-2xx is `{"detail": "..."}` (422's detail is FastAPI's array form). Failing verdicts (WA/CE/TLE/RE) are never errors: they are **HTTP 200** with the verdict in the body. Other statuses in use: 400 (bad request / invalid custom tests), 404 (unknown problem), 413 (body too large), 422 (Pydantic validation), 500 (unexpected server error), 503 (sandbox unavailable).
+Register, login, and recovery set the session cookie (default name `cpjudge_session`) with `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when enabled; logout deletes the server-side session and clears the cookie. Registration is the only response that returns the plaintext `recovery_code`. The frontend API client sends cookies with `credentials: "include"`. A valid session attributes `POST /api/submissions` to that user; anonymous submissions retain `user_id=NULL`. Auth and admin responses use `Cache-Control: no-store`.
+
+**Error body shape.** Every non-2xx is `{"detail": "..."}` (422's detail is FastAPI's array form). The table lists route-specific errors; malformed or missing JSON fields can also return 422, oversized bodies 413, and unexpected failures 500. Failing judge verdicts (WA/CE/TLE/RE) are never HTTP errors: they remain **HTTP 200** with the verdict in the body.
+
+### Authentication
+
+Use `/register` to create an account, `/login` to sign in, and `/forgot-password` (linked from the login page) to reset a password with a recovery code. The account menu shows the current user and logout action. Judging and tracing require no account.
+
+- **Passwords** must be 8–128 characters with at least one letter and one digit. They are hashed with stdlib `hashlib.scrypt` (`n=16384`, `r=8`, `p=1`) and a random salt; plaintext passwords are not stored.
+- **Usernames** must be 3–20 characters matching `[A-Za-z0-9_]` and are case-insensitively unique. Reserved names are `admin`, `administrator`, `root`, `system`, `support`, `api`, `null`, `undefined`, `leaderboard`, `login`, `register`, `me`, and `user`.
+- **Recovery codes** contain 16 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (about 80 bits), displayed as `XXXX-XXXX-XXXX-XXXX`. Registration returns the plaintext code once, and the UI shows it with a copy button before entering the app. The backend uppercases the code, strips non-alphanumerics, and stores only its SHA-256 hash. It is a reusable long-term credential, not a one-time token. Successful recovery updates the password and revokes all existing sessions in one transaction, then issues a fresh session and signs the user in. Unknown usernames, wrong codes, and accounts without a code all return the same 401 `Invalid username or recovery code.` error.
+- **Sessions** use a random opaque token in the cookie; only its SHA-256 hash is stored in SQLite. Sessions expire after 30 days by default. Once at least 24 hours have passed since the previous refresh, authenticated use extends the server-side expiry to 30 days from the current request and reissues the same session cookie with a fresh `Max-Age`, extending the browser expiry too. Logout deletes the current session; recovery and admin password reset revoke all of that user's existing sessions.
+- **Rate limiting** applies to registration, login, and recovery: 10 attempts per IP+username and 30 attempts per IP within a sliding five-minute window. Exceeding either limit returns 429 with a `Retry-After` header. The limiter is in memory and per backend process.
+- **Proxy/client IPs** are taken from forwarded headers when `CPJUDGE_TRUST_PROXY=true` or the direct peer is loopback (`127.0.0.1` or `::1`), so local development through the Next proxy rate-limits per visitor with zero configuration. `CF-Connecting-IP` is preferred, followed by the **last** `X-Forwarded-For` entry; with a single trusted proxy, a client cannot spoof the limit key by prepending earlier entries. Other peers ignore forwarded headers unless `CPJUDGE_TRUST_PROXY=true`.
+
+#### Environment variables
+
+| Variable                | Default           | Purpose                                                                                                                                                           |
+| ----------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CPJUDGE_COOKIE_NAME`   | `cpjudge_session` | Session-cookie name.                                                                                                                                              |
+| `CPJUDGE_SESSION_DAYS`  | `30`              | Session lifetime and cookie `Max-Age`, in days.                                                                                                                   |
+| `CPJUDGE_COOKIE_SECURE` | `false`           | Adds the cookie's `Secure` attribute; set to `true` behind HTTPS, not on plain HTTP.                                                                              |
+| `CPJUDGE_ADMINS`        | empty             | Comma-separated usernames allowed to use admin endpoints; matching is case-insensitive.                                                                           |
+| `CPJUDGE_TRUST_PROXY`   | `false`           | Trust forwarded headers from every peer when `true`; loopback peers trust them even when `false`. `CF-Connecting-IP` wins, then the last `X-Forwarded-For` entry. |
+
+Set an admin before starting the backend, for example in PowerShell:
+
+```powershell
+$env:CPJUDGE_ADMINS = "yourusername"
+```
+
+For production behind HTTPS, the recommended settings are `CPJUDGE_TRUST_PROXY=true` and `CPJUDGE_COOKIE_SECURE=true`; also configure an explicit `CPJUDGE_ALLOW_ORIGINS` when using direct browser-to-FastAPI connections.
+
+These variables are read when the backend starts; restart uvicorn after changing them.
 
 ### Trace step shape (`src/shared/types/cp.ts`)
 
@@ -284,17 +350,22 @@ On top of the container: the API shells to the host daemon with exactly these fl
 
 ## Troubleshooting
 
-| Symptom                                                                                                                     | Likely cause                                                                                                                                                                                            | Fix                                                                                                                                                                                           |
-| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every request → **503** "Sandboxed execution is unavailable: Docker is required"                                            | Docker daemon down, `cpjudge-runner` image missing, `CPJUDGE_SANDBOX=local` set without `ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true`, or an API container started without the Docker socket / `/tmp` mounts | Start Docker (Desktop); `docker image ls` to confirm `cpjudge-runner`; check env vars; for manual `docker run`, mount `/var/run/docker.sock` and `/tmp`                                       |
-| Frontend can't reach backend / engine badge shows "Approximate — browser engine" / Backend dialog "Could not reach backend" | Backend not running or wrong port; wrong `BACKEND_URL` on the Next server; stale direct-override URL in `localStorage`; direct-mode CORS blocked                                                        | Confirm `http://localhost:8000/api/health`; check `BACKEND_URL`; clear the **Backend** dialog override to return to the proxy; for direct mode confirm `CPJUDGE_ALLOW_ORIGINS`                |
-| Trace returns an error / no steps while judge works                                                                         | `gdb` missing inside the sandbox image, or an old baked image                                                                                                                                           | Rebuild `cpjudge-runner` from `backend/runner` (`docker build --no-cache -t cpjudge-runner ./backend/runner`); confirm `gdb` exists inside the image                                          |
-| Change to `backend/runner/trace_runner.py` has no effect                                                                    | The image bakes the tracer at build time (`COPY trace_runner.py /opt/trace_runner.py`)                                                                                                                  | Rebuild `cpjudge-runner` pointing at the current tree; verify with `docker run --rm cpjudge-runner sha256sum /opt/trace_runner.py` against the local file                                     |
-| Judge works but trace hangs / 509s                                                                                          | `CPJUDGE_MAX_STEPS` too large, or tracing an infinite loop                                                                                                                                              | Lower `max_steps`; the tracer enforces an overall `CPJUDGE_TRACE_TIMEOUT` (default 120 s)                                                                                                     |
-| Docker-marked tests skip unexpectedly                                                                                       | The suite did not detect the Docker daemon/image                                                                                                                                                        | Run `docker info` and `docker image inspect cpjudge-runner`; rebuild the image                                                                                                                |
-| Port 8000 busy                                                                                                              | Another uvicorn/container is using it                                                                                                                                                                   | Stop the other process/container (`docker ps`, `Stop-Process -Name uvicorn` on Windows, `pkill -f uvicorn` elsewhere), or use a different port and update `BACKEND_URL` / the direct override |
-| `cpjudge-api` not found / Compose build fails                                                                               | Wrong working directory                                                                                                                                                                                 | Run `docker compose up --build` from `backend/`, or `docker build -t cpjudge-api -f ./backend/Dockerfile.api ./backend` from repo root                                                        |
-| Frontend on unexpected port                                                                                                 | Next dev default is `http://localhost:3000` (not 5173)                                                                                                                                                  | Open `http://localhost:3000`                                                                                                                                                                  |
+| Symptom                                                                                                                     | Likely cause                                                                                                                                                                                            | Fix                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every request → **503** "Sandboxed execution is unavailable: Docker is required"                                            | Docker daemon down, `cpjudge-runner` image missing, `CPJUDGE_SANDBOX=local` set without `ALLOW_UNSANDBOXED_LOCAL_EXECUTION=true`, or an API container started without the Docker socket / `/tmp` mounts | Start Docker (Desktop); `docker image ls` to confirm `cpjudge-runner`; check env vars; for manual `docker run`, mount `/var/run/docker.sock` and `/tmp`                                        |
+| Frontend can't reach backend / engine badge shows "Approximate — browser engine" / Backend dialog "Could not reach backend" | Backend not running or wrong port; wrong `BACKEND_URL` on the Next server; stale direct-override URL in `localStorage`; direct-mode CORS blocked                                                        | Confirm `http://localhost:8000/api/health`; check `BACKEND_URL`; clear the **Backend** dialog override to return to the proxy; for direct mode confirm `CPJUDGE_ALLOW_ORIGINS`                 |
+| Sign-in appears to do nothing when the **Backend** dialog override is set                                                   | A direct cross-origin connection makes the session cookie third-party; SameSite=Lax and credentialed-CORS requirements can prevent it from being sent                                                   | Clear the override to use the same-origin proxy; for direct mode, set `CPJUDGE_ALLOW_ORIGINS` to the explicit frontend origin (for example `http://localhost:3000`) rather than relying on `*` |
+| Login, registration, or recovery returns **429** "Too many attempts"                                                        | The five-minute sliding-window limit was reached: 10 attempts per IP+username or 30 per IP                                                                                                              | Wait for the number of seconds in the `Retry-After` response header, then retry                                                                                                                |
+| Auth cookie is not stored in production                                                                                     | `CPJUDGE_COOKIE_SECURE` does not match the deployment scheme; browsers can drop a `Secure` cookie delivered over plain HTTP                                                                             | Set `CPJUDGE_COOKIE_SECURE=true` only behind HTTPS; leave it `false` for local plain HTTP                                                                                                      |
+| A user forgets their password but has their recovery code                                                                   | Recovery is code-based; there is no email flow                                                                                                                                                          | Open `/forgot-password` and submit the username, recovery code, and a new password; success signs the user in immediately                                                                      |
+| A user loses both their password and recovery code                                                                          | Self-service recovery requires the code                                                                                                                                                                 | An admin sets a new password with `POST /api/admin/users/{username}/reset-password` and `{password}`; this also revokes the user's existing sessions                                           |
+| Trace returns an error / no steps while judge works                                                                         | `gdb` missing inside the sandbox image, or an old baked image                                                                                                                                           | Rebuild `cpjudge-runner` from `backend/runner` (`docker build --no-cache -t cpjudge-runner ./backend/runner`); confirm `gdb` exists inside the image                                           |
+| Change to `backend/runner/trace_runner.py` has no effect                                                                    | The image bakes the tracer at build time (`COPY trace_runner.py /opt/trace_runner.py`)                                                                                                                  | Rebuild `cpjudge-runner` pointing at the current tree; verify with `docker run --rm cpjudge-runner sha256sum /opt/trace_runner.py` against the local file                                      |
+| Judge works but trace hangs / 509s                                                                                          | `CPJUDGE_MAX_STEPS` too large, or tracing an infinite loop                                                                                                                                              | Lower `max_steps`; the tracer enforces an overall `CPJUDGE_TRACE_TIMEOUT` (default 120 s)                                                                                                      |
+| Docker-marked tests skip unexpectedly                                                                                       | The suite did not detect the Docker daemon/image                                                                                                                                                        | Run `docker info` and `docker image inspect cpjudge-runner`; rebuild the image                                                                                                                 |
+| Port 8000 busy                                                                                                              | Another uvicorn/container is using it                                                                                                                                                                   | Stop the other process/container (`docker ps`, `Stop-Process -Name uvicorn` on Windows, `pkill -f uvicorn` elsewhere), or use a different port and update `BACKEND_URL` / the direct override  |
+| `cpjudge-api` not found / Compose build fails                                                                               | Wrong working directory                                                                                                                                                                                 | Run `docker compose up --build` from `backend/`, or `docker build -t cpjudge-api -f ./backend/Dockerfile.api ./backend` from repo root                                                         |
+| Frontend on unexpected port                                                                                                 | Next dev default is `http://localhost:3000` (not 5173)                                                                                                                                                  | Open `http://localhost:3000`                                                                                                                                                                   |
 
 ## Further reading
 

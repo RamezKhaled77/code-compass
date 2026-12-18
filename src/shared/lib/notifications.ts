@@ -6,6 +6,10 @@ const DEFAULT_TOAST_OPTIONS = {
   closeButton: true,
 } as const;
 
+export function dismissToast(id: string | number): void {
+  toast.dismiss(id);
+}
+
 export function showSuccess(message: string, description?: string): string | number {
   return toast.success(message, {
     ...DEFAULT_TOAST_OPTIONS,

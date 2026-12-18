@@ -16,6 +16,7 @@ import {
   DialogTrigger,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
+import { useSession } from "@/shared/hooks/use-session";
 import { showError, showInfo, showSuccess } from "@/shared/lib/notifications";
 
 export function BackendDialog({
@@ -28,6 +29,7 @@ export function BackendDialog({
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [checking, setChecking] = useState(false);
+  const { refresh } = useSession();
 
   const save = async () => {
     const trimmedUrl = url.trim();
@@ -47,6 +49,7 @@ export function BackendDialog({
     }
 
     setBackendUrl(trimmedUrl);
+    void refresh();
     setChecking(true);
     try {
       await api.health();
@@ -102,6 +105,7 @@ export function BackendDialog({
               variant="outline"
               onClick={() => {
                 setBackendUrl("");
+                void refresh();
                 setUrl("");
                 onChange();
                 showInfo("Backend URL cleared", "Using the same-origin proxy.");

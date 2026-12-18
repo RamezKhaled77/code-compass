@@ -47,3 +47,8 @@ test_api.py
 
 # Local product notes
 PRODUCT.md
+deploying.txt
+
+# SQLite WAL sidecars
+backend/cpjudge.db-wal
+backend/cpjudge.db-shm

@@ -2,6 +2,8 @@ import { FilePlus2, Keyboard } from "lucide-react";
 import Link from "next/link";
 
 import { BackendDialog } from "@/features/judge/components/BackendDialog";
+import { AccountMenu } from "@/shared/components/layout/AccountMenu";
+import { BrandMark } from "@/shared/components/layout/BrandMark";
 import { Button } from "@/shared/components/ui/button";
 
 export function JudgeHeader({
@@ -16,15 +18,7 @@ export function JudgeHeader({
   return (
     <header className="border-b-[1.5px] border-ink bg-band">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-3 py-3 sm:px-4">
-        <div className="flex items-center gap-2">
-          <span className="grid size-8 place-items-center border-[1.5px] border-ink bg-primary font-display text-sm font-bold text-primary-foreground">
-            C
-          </span>
-          <div className="leading-4">
-            <div className="font-display text-sm font-bold">CP Judge</div>
-            <div className="text-[10px] text-muted-foreground">&amp; Visual Tracer · C++</div>
-          </div>
-        </div>
+        <BrandMark />
         <nav className="flex w-full min-w-0 flex-wrap items-center gap-2 text-xs sm:ml-auto sm:w-auto">
           <span className="chip hidden bg-paper font-mono min-[380px]:inline-flex">
             {connected ? "g++ -g -O0" : "in-browser engine"}
@@ -49,6 +43,7 @@ export function JudgeHeader({
             </Link>
           </Button>
           <BackendDialog connected={connected} onChange={onBackendChange} />
+          <AccountMenu />
         </nav>
       </div>
     </header>

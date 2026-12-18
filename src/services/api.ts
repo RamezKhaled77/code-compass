@@ -34,10 +34,16 @@ export class ApiError extends Error {
         return detail
           ? `The request was rejected: ${detail}`
           : "The request was rejected by the backend.";
+      case 401:
+        return `Please sign in to continue.${detail ? ` ${detail}` : ""}`;
       case 404:
         return detail ? `Not found: ${detail}` : "That problem was not found on the backend.";
+      case 409:
+        return detail ?? "That username is taken.";
       case 413:
         return detail ? `Request too large: ${detail}` : "The request body was too large.";
+      case 429:
+        return detail ?? "Too many attempts. Try again shortly.";
       case 503:
         return `The sandboxed execution service is currently unavailable${suffix}`;
       case 500:
@@ -65,6 +71,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   const base = getBackendUrl();
   const res = await fetch(`${base}${path}`, {
     ...init,
+    credentials: "include",
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });
   if (!res.ok) {
