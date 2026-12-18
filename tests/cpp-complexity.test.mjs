@@ -142,14 +142,77 @@ test("direct recursion includes stack space", () => {
   assert.equal(half.time, "O(log(n))");
   assert.equal(half.space, "O(log(n))");
 });
+test("ordered, hashed and priority containers", () => {
+  expect("int n;cin>>n;map<int,int> m;for(int i=0;i<n;i++)m[i]++;", "O(log(n) · n)", "O(n)");
+  expect(
+    "int n;cin>>n;set<int> s;for(int i=0;i<n;i++)s.insert(i);for(int i=0;i<n;i++)s.find(i);",
+    "O(log(n) · n)",
+    "O(n)",
+  );
+  const hashed = run("int n;cin>>n;unordered_map<int,int> m;for(int i=0;i<n;i++)m[i]++;");
+  assert.equal(hashed.time, "O(n^2)");
+  assert.equal(hashed.space, "O(n)");
+  assert.ok(hashed.notes.some((note) => note.includes("worst-case")));
+  expect(
+    "int n;cin>>n;priority_queue<int> q;for(int i=0;i<n;i++)q.push(i);while(!q.empty())q.pop();",
+    "O(log(n) · n)",
+    "O(n)",
+  );
+  expect(
+    "int n;cin>>n;priority_queue<int> q;for(int i=0;i<n;i++)q.push(i);while(q.size()>0)q.pop();",
+    "O(log(n) · n)",
+    "O(n)",
+  );
+});
+test("multidimensional vectors and STL algorithms", () => {
+  expect("int n,m;cin>>n>>m;vector<vector<int>> a(n,vector<int>(m));", "O(m · n)", "O(m · n)");
+  expect(
+    "int n,m,k;cin>>n>>m>>k;vector<vector<vector<int>>> a(n,vector<vector<int>>(m,vector<int>(k)));",
+    "O(k · m · n)",
+    "O(k · m · n)",
+  );
+  expect(
+    "int n,m;cin>>n>>m;vector<vector<int>> a(n);for(auto& row:a)row.resize(m);",
+    "O(m · n)",
+    "O(m · n)",
+  );
+  expect(
+    "int n,m;cin>>n>>m;vector<vector<int>> a(n,vector<int>(m));for(int i=0;i<n;i++)for(int j=0;j<a[i].size();j++)cout<<a[i][j];",
+    "O(m · n)",
+    "O(m · n)",
+  );
+  expect("int n;cin>>n;vector<int> a(n);lower_bound(a.begin(),a.end(),4);", "O(n)", "O(n)");
+  expect(
+    "int n;cin>>n;list<int> a;for(int i=0;i<n;i++)a.push_back(i);a.sort();",
+    "O(log(n) · n)",
+    "O(n)",
+  );
+});
+test("container parameters and balanced interval recursion", () => {
+  const add = estimate(
+    "void add(set<int>& s,int x){s.insert(x);} int main(){int n;cin>>n;set<int> s;for(int i=0;i<n;i++)add(s,i);}",
+  );
+  assert.equal(add.time, "O(log(n) · n)");
+  assert.equal(add.space, "O(n)");
+  const merge = estimate(`void f(vector<int>& a,int l,int r){
+    if(l>=r)return;int m=(l+r)/2;f(a,l,m);f(a,m+1,r);
+    for(int i=l;i<=r;i++)a[i]++;
+  } int main(){int n;cin>>n;vector<int> a(n);f(a,0,n-1);}`);
+  assert.equal(merge.time, "O(log(n) · n)");
+  assert.equal(merge.space, "O(n)");
+  const recursive = estimate(
+    "int f(vector<int>& a,int n){if(n<=1)return 1;return f(a,n/2);} int main(){int n;cin>>n;vector<int> a(n);f(a,n);}",
+  );
+  assert.equal(recursive.time, "O(n)");
+  assert.equal(recursive.space, "O(n)");
+});
 test("unsupported or unbounded constructs remain unknown", () => {
   for (const source of [
     "int main(){while(true){}}",
     "int main(){for(int i=0;i<10;i--) {}}",
     "int f(int n){return f(n-1)+f(n-2);} int main(){f(10);}",
-    "int main(){map<int,int> m; m[1]=2;}",
     "#define N 20\nint main(){}",
-    "int main(){vector<vector<int>> a(3, vector<int>(4));}",
+    "int main(){vector<vector<int>> a(3, unknown());}",
   ]) {
     const result = estimate(source);
     assert.equal(result.time, null, source);

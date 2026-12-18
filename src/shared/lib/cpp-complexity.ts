@@ -9,6 +9,91 @@ export interface ComplexityEstimate {
 // null means that the growth could not be established.
 type Growth = Map<string, number>[] | null;
 type Env = Map<string, Growth>;
+const containerKinds = [
+  "vector",
+  "deque",
+  "list",
+  "map",
+  "set",
+  "unordered_map",
+  "unordered_set",
+  "priority_queue",
+] as const;
+type ContainerKind = (typeof containerKinds)[number];
+function containerKind(env: Env, name: string): ContainerKind | undefined {
+  return containerKinds.find((kind) => env.has(`kind:${kind}:${name}`));
+}
+function templateEnd(tokens: Token[], start: number): number {
+  let depth = 0;
+  for (let i = start; i < tokens.length; i++) {
+    if (tokens[i] === "<") depth++;
+    else if (tokens[i] === ">") depth--;
+    else if (tokens[i] === ">>") depth -= 2;
+    if (depth === 0) return i;
+    if (depth < 0) break;
+  }
+  throw new Error("Unbalanced template");
+}
+interface ContainerDeclaration {
+  kind: ContainerKind;
+  name: string;
+  size: Growth;
+  storage: Growth;
+  time: Growth;
+  elementSize?: Growth;
+}
+function containerDeclaration(stmt: Token[], env: Env): ContainerDeclaration | null {
+  let start = 0;
+  while (["const", "static", "std", "::"].includes(stmt[start]!)) start++;
+  const kind = stmt[start] as ContainerKind;
+  if (!containerKinds.includes(kind) || stmt[start + 1] !== "<") return null;
+  const end = templateEnd(stmt, start + 1);
+  const name = stmt[end + 1];
+  if (!identifier(name)) return null;
+  const init = stmt.slice(end + 2);
+  let size: Growth = constant();
+  let storage: Growth = constant();
+  let time: Growth = constant();
+  let elementSize: Growth | undefined;
+  const nested = stmt.slice(start + 2, end).includes("vector");
+  if (nested && kind !== "vector")
+    return { kind, name, size: null, storage: null, time: null, elementSize: null };
+  if (init[0] === "(" && ["vector", "deque", "list"].includes(kind)) {
+    const args = split(init.slice(1, closeAt(init, 0)), ",");
+    size = expression(args[0] ?? [], env);
+    storage = sum(storage, size);
+    time = sum(time, size);
+    if (nested) {
+      const child = args[1] ?? [];
+      if (!child.length && ["vector", "deque", "list"].includes(kind)) {
+        return { kind, name, size, storage, time, elementSize: constant() };
+      }
+      const vector = child.indexOf("vector");
+      if (vector < 0 || !child.includes("("))
+        return { kind, name, size: null, storage: null, time: null, elementSize: null };
+      const childTypeEnd = templateEnd(child, vector + 1);
+      const childDeclaration = containerDeclaration(
+        [...child.slice(vector, childTypeEnd + 1), "__element", ...child.slice(childTypeEnd + 1)],
+        env,
+      );
+      elementSize = childDeclaration?.size ?? null;
+      const childStorage = childDeclaration?.storage ?? null;
+      storage = sum(storage, sum(childStorage, product(size, childStorage)));
+      time = sum(time, storage);
+    }
+  } else if (init[0] === "=" && identifier(init[1])) {
+    size = env.get(`size:${init[1]}`) ?? null;
+    storage = sum(storage, size);
+    time = sum(time, size);
+  } else if (init.length || nested) {
+    if (init.length && init[0] !== "{")
+      return { kind, name, size: null, storage: null, time: null, elementSize: null };
+    if (nested) return { kind, name, size: null, storage: null, time: null, elementSize: null };
+  }
+  return elementSize === undefined
+    ? { kind, name, size, storage, time }
+    : { kind, name, size, storage, time, elementSize };
+}
 const constant = (): Growth => [new Map()];
 const factor = (name: string): Growth => [new Map([[name, 1]])];
 const covers = (a: Map<string, number>, b: Map<string, number>) =>
@@ -126,6 +211,20 @@ function expression(tokens: Token[], env: Env): Growth {
   ) {
     return env.get(`size:${tokens[0]}`) ?? null;
   }
+  if (identifier(tokens[0]) && tokens[1] === "[") {
+    const end = closeAt(tokens, 1);
+    if (tokens.slice(end + 1).join("") === ".size()") {
+      return env.get(`elementSize:${tokens[0]}`) ?? null;
+    }
+  }
+  if (
+    tokens.length > 2 &&
+    tokens.at(-2) === "/" &&
+    number(tokens.at(-1)) &&
+    Number(tokens.at(-1)) > 0
+  ) {
+    return expression(tokens.slice(0, -2), env);
+  }
   // Addition and multiplication of nonnegative size bounds.
   for (const op of ["+", "-", "*"]) {
     const parts = split(tokens, op);
@@ -168,7 +267,25 @@ function loopUpdate(tokens: Token[], variable: string): Update | null {
 }
 interface Fn {
   params: string[];
+  parameterTypes: Token[][];
   body: Token[];
+}
+function splitParameters(tokens: Token[]): Token[][] {
+  const parts: Token[][] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (["<", "(", "["].includes(t!)) depth++;
+    else if ([">", ")", "]"].includes(t!)) depth--;
+    else if (t === ">>") depth -= 2;
+    else if (t === "," && depth === 0) {
+      parts.push(tokens.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(tokens.slice(start));
+  return parts.filter((part) => part.length && part[0] !== "void");
 }
 function functions(tokens: Token[]): { defs: Map<string, Fn>; globals: Token[] } {
   const result = new Map<string, Fn>();
@@ -179,10 +296,15 @@ function functions(tokens: Token[]): { defs: Map<string, Fn>; globals: Token[] }
       const end = closeAt(tokens, i);
       if (tokens[end + 1] === "{") {
         const bodyEnd = closeAt(tokens, end + 1);
-        const params = split(tokens.slice(i + 1, end), ",")
+        const parameterTypes = splitParameters(tokens.slice(i + 1, end));
+        const params = parameterTypes
           .map((p) => [...p].reverse().find(identifier))
           .filter((p): p is string => !!p && p !== "void");
-        result.set(tokens[i - 1]!, { params, body: tokens.slice(end + 2, bodyEnd) });
+        result.set(tokens[i - 1]!, {
+          params,
+          parameterTypes,
+          body: tokens.slice(end + 2, bodyEnd),
+        });
         i = bodyEnd;
         start = bodyEnd + 1;
       } else i = end;
@@ -199,13 +321,80 @@ interface Cost {
   time: Growth;
   space: Growth;
   grows?: boolean;
+  writes?: Map<string, Growth>;
 }
 const unit = (): Cost => ({ time: constant(), space: constant() });
-const combine = (a: Cost, b: Cost): Cost => ({
-  time: sum(a.time, b.time),
-  space: sum(a.space, b.space),
-  grows: !!a.grows || !!b.grows,
-});
+function combine(a: Cost, b: Cost): Cost {
+  const writes = new Map(a.writes);
+  for (const [name, amount] of b.writes ?? []) {
+    writes.set(name, writes.has(name) ? sum(writes.get(name)!, amount) : amount);
+  }
+  return {
+    time: sum(a.time, b.time),
+    space: sum(a.space, b.space),
+    grows: !!a.grows || !!b.grows,
+    writes,
+  };
+}
+function applyWrites(env: Env, cost: Cost): void {
+  for (const [name, amount] of cost.writes ?? []) {
+    const key = `size:${name}`;
+    if (env.has(key)) env.set(key, sum(env.get(key)!, amount));
+  }
+}
+function addWrite(cost: Cost, name: string): void {
+  cost.grows = true;
+  cost.writes ??= new Map();
+  cost.writes.set(name, sum(cost.writes.get(name) ?? constant(), constant()));
+}
+function loopEnvironment(env: Env, body: Token[], iterations: Growth, defs: Map<string, Fn>): Env {
+  const nested = new Map(env);
+  const count = product(env.get("@iterations") ?? constant(), iterations);
+  nested.set("@iterations", count);
+  for (let i = 0; i < body.length; i++) {
+    const name = body[i];
+    if (!identifier(name) || !containerKind(env, name)) continue;
+    const mutates =
+      body[i + 1] === "[" ||
+      (body[i + 1] === "." &&
+        ["push_back", "push_front", "push", "insert", "emplace", "emplace_back"].includes(
+          body[i + 2]!,
+        ));
+    const key = `size:${name}`;
+    if (mutates && env.has(key)) nested.set(key, sum(env.get(key)!, count));
+  }
+  for (let i = 0; i < body.length; i++) {
+    const fn = defs.get(body[i]!);
+    if (!fn || body[i + 1] !== "(") continue;
+    const end = closeAt(body, i + 1);
+    const args = split(body.slice(i + 2, end), ",");
+    args.forEach((arg, index) => {
+      const name = arg.length === 1 ? arg[0] : undefined;
+      const type = fn.parameterTypes[index] ?? [];
+      if (!name || !type.includes("&") || type.includes("const") || !containerKind(env, name))
+        return;
+      const key = `size:${name}`;
+      if (env.has(key)) nested.set(key, sum(env.get(key)!, count));
+    });
+  }
+  return nested;
+}
+function operationCost(kind: ContainerKind, size: Growth): Growth {
+  if (["map", "set", "priority_queue"].includes(kind)) return logarithm(size);
+  // Hash tables can degrade to linear time per operation with collisions.
+  if (["unordered_map", "unordered_set"].includes(kind)) return sum(constant(), size);
+  return constant();
+}
+function repeat(cost: Cost, iterations: Growth): Cost {
+  return {
+    time: product(iterations, cost.time),
+    space: cost.grows ? product(iterations, cost.space) : cost.space,
+    grows: !!cost.grows,
+    writes: new Map(
+      [...(cost.writes ?? [])].map(([name, amount]) => [name, product(iterations, amount)]),
+    ),
+  };
+}
 
 export function estimateCppComplexity(source: string): ComplexityEstimate {
   const notes = new Set<string>();
@@ -224,19 +413,90 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
     const active = new Set<string>();
     const globalEnv: Env = new Map();
     let remainingStatements = 50_000;
-    function analyzeFunction(name: string, args: Growth[]): Cost {
+    function analyzeFunction(name: string, args: Growth[], bindings: Env = new Map()): Cost {
       const fn = defs.get(name);
       if (!fn || active.has(name)) return unknown("Indirect or mutual recursion is unsupported.");
       active.add(name);
       const env: Env = new Map(globalEnv);
       fn.params.forEach((p, i) => env.set(p, args[i] ?? factor(p)));
+      for (const [key, value] of bindings) env.set(key, value);
       const selfCalls: Token[][][] = [];
       const cost = block(fn.body, env, name, selfCalls);
       active.delete(name);
       if (!selfCalls.length) return cost;
+      if (
+        cost.grows ||
+        fn.parameterTypes.some(
+          (type) => containerKinds.some((kind) => type.includes(kind)) && !type.includes("&"),
+        )
+      ) {
+        return unknown("Recursive container mutation or copying is unsupported.");
+      }
+      // Divide-and-conquer over an inclusive interval, as in merge sort.
+      if (selfCalls.length === 2 && fn.body.includes("if")) {
+        for (let l = 0; l < fn.params.length; l++)
+          for (let r = 0; r < fn.params.length; r++) {
+            if (l === r) continue;
+            const left = fn.params[l]!;
+            const right = fn.params[r]!;
+            const midpoint = fn.body.findIndex(
+              (t, i) =>
+                identifier(t) &&
+                fn.body[i + 1] === "=" &&
+                [`${left}+(${right}-${left})/2`, `(${left}+${right})/2`].some((value) => {
+                  const end = fn.body.indexOf(";", i + 2);
+                  return end >= 0 && fn.body.slice(i + 2, end).join("") === value;
+                }),
+            );
+            if (midpoint < 0) continue;
+            const mid = fn.body[midpoint]!;
+            const matches = (call: Token[][], a: string, b: string) =>
+              call[l]?.join("") === a &&
+              call[r]?.join("") === b &&
+              fn.params.every((p, i) => i === l || i === r || call[i]?.join("") === p);
+            if (!(
+              (matches(selfCalls[0]!, left, mid) && matches(selfCalls[1]!, `${mid}+1`, right)) ||
+              (matches(selfCalls[1]!, left, mid) && matches(selfCalls[0]!, `${mid}+1`, right))
+            ))
+              continue;
+            const size = sum(args[l] ?? null, args[r] ?? null);
+            if (!size) return unknown("The recursive interval size could not be established.");
+            const depth = logarithm(size);
+            const sameGrowth = format(cost.time) === format(size);
+            const sameSpace = format(cost.space) === format(size);
+            const constantWork = cost.time?.length === 1 && cost.time[0]!.size === 0;
+            notes.add("Balanced interval recursion and stack depth are included.");
+            return {
+              time: constantWork
+                ? size
+                : sameGrowth
+                  ? product(size, depth)
+                  : sum(size, product(cost.time, depth)),
+              space: sameSpace ? sum(size, depth) : product(cost.space, depth),
+            };
+          }
+      }
       // Recognize a single decreasing/halving recursive argument.
-      const parameter = fn.params[0];
-      const firstArgs = selfCalls.map((call) => call[0] ?? []);
+      const parameterIndex = fn.params.findIndex((p, index) =>
+        selfCalls.every((call) => {
+          const arg = call[index] ?? [];
+          return (
+            arg.length === 3 &&
+            arg[0] === p &&
+            ["-", "/"].includes(arg[1]!) &&
+            number(arg[2]) &&
+            Number(arg[2]) > (arg[1] === "/" ? 1 : 0)
+          );
+        }),
+      );
+      const parameter = fn.params[parameterIndex];
+      const unchanged = selfCalls.every((call) =>
+        fn.params.every(
+          (p, index) =>
+            index === parameterIndex || (call[index]?.length === 1 && call[index]?.[0] === p),
+        ),
+      );
+      const firstArgs = selfCalls.map((call) => call[parameterIndex] ?? []);
       const decreases = firstArgs.every(
         (a) =>
           a[0] === parameter && a[1] === "-" && number(a[2]) && Number(a[2]) > 0 && a.length === 3,
@@ -245,8 +505,8 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
         (a) =>
           a[0] === parameter && a[1] === "/" && number(a[2]) && Number(a[2]) > 1 && a.length === 3,
       );
-      const size = args[0] ?? null;
-      if (parameter && size && fn.body.includes("if") && selfCalls.length === 2) {
+      const size = args[parameterIndex] ?? null;
+      if (parameter && size && unchanged && fn.body.includes("if") && selfCalls.length === 2) {
         const first = firstArgs[0] ?? [];
         const second = firstArgs[1] ?? [];
         const calls = fn.body.flatMap((token, index) =>
@@ -288,6 +548,7 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
       if (
         !parameter ||
         !size ||
+        !unchanged ||
         !fn.body.includes("if") ||
         (!decreases && !halves) ||
         selfCalls.length !== 1
@@ -310,6 +571,47 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
         else if (body[i] === ";") return i + 1;
       }
       return i;
+    }
+    function drainSize(header: Token[], body: Token[], env: Env): Growth {
+      // A container-draining loop executes at most once per stored element.
+      if (
+        identifier(header[0]) &&
+        header[1] === "." &&
+        header[2] === "size" &&
+        header.slice(3).join("") === "()>0" &&
+        containerKind(env, header[0])
+      ) {
+        return drainSize(["!", header[0], ".", "empty", "(", ")"], body, env);
+      }
+      const h = header[0] === "!" ? header.slice(1) : header;
+      const receiver = h[0];
+      if (
+        !identifier(receiver) ||
+        h[1] !== "." ||
+        !["empty", "size"].includes(h[2]!) ||
+        h[3] !== "(" ||
+        h[4] !== ")" ||
+        h.length !== 5
+      )
+        return null;
+      if ((header[0] === "!") !== (h[2] === "empty")) return null;
+      const kind = containerKind(env, receiver);
+      if (!kind) return null;
+      const statements =
+        body[0] === "{" && closeAt(body, 0) === body.length - 1 ? body.slice(1, -1) : body;
+      if (statements.some((t) => ["if", "for", "while", "continue", "goto"].includes(t)))
+        return null;
+      let removals = 0;
+      for (let i = 0; i < statements.length; i++) {
+        if (statements[i] !== receiver) continue;
+        if (
+          statements[i + 1] === "." &&
+          ["pop", "pop_back", "pop_front", "erase"].includes(statements[i + 2]!)
+        )
+          removals++;
+        else return null;
+      }
+      return removals === 1 ? (env.get(`size:${receiver}`) ?? null) : null;
     }
     // Recognize the usual two-bound binary search, including inclusive bounds.
     // Require both branches to move a boundary toward the midpoint.
@@ -425,6 +727,15 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
             if (range.length === 2 && range[1]?.length === 1) {
               iterations = env.get(`size:${range[1][0]}`) ?? null;
               if (!iterations) notes.add("The range size could not be established.");
+              const declaration = range[0] ?? [];
+              const element = [...declaration].reverse().find(identifier);
+              const container = range[1][0]!;
+              const elementSize = env.get(`elementSize:${container}`);
+              if (element && elementSize) {
+                nested.set(`size:${element}`, elementSize);
+                nested.set("kind:vector:" + element, constant());
+                nested.set(`rowOf:${element}:${container}`, constant());
+              }
             } else {
               const forParts = t === "for" ? split(header, ";") : [];
               const binaryHeader =
@@ -434,19 +745,26 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
                     ? forParts[1]!
                     : [];
               if (t === "for" && binaryHeader.length) assignScalars(forParts[0]!, nested);
+              const draining =
+                t === "while" ? drainSize(header, body.slice(end + 1, endBody), nested) : null;
               const interval = binaryHeader.length
                 ? binarySearchSize(binaryHeader, body.slice(end + 1, endBody), nested)
                 : null;
-              if (interval) {
+              if (draining || interval) {
                 const callsBefore = selfCalls.length;
-                const inner = block(body.slice(end + 1, endBody), nested, current, selfCalls);
+                const loopBody = body.slice(end + 1, endBody);
+                const depth = draining ?? logarithm(interval);
+                const inner = block(
+                  loopBody,
+                  loopEnvironment(nested, loopBody, depth, defs),
+                  current,
+                  selfCalls,
+                );
                 if (selfCalls.length !== callsBefore)
                   return unknown("Recursion inside a loop is unsupported.");
-                result = combine(result, {
-                  time: product(logarithm(interval), inner.time),
-                  space: inner.grows ? product(logarithm(interval), inner.space) : inner.space,
-                  grows: !!inner.grows,
-                });
+                const repeated = repeat(inner, depth);
+                applyWrites(env, repeated);
+                result = combine(result, repeated);
                 i = endBody;
                 continue;
               }
@@ -506,7 +824,9 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
             }
           }
           const callsBefore = selfCalls.length;
-          let inner = block(body.slice(end + 1, endBody), nested, current, selfCalls);
+          const loopBody = body.slice(end + 1, endBody);
+          const bodyEnv = t === "if" ? nested : loopEnvironment(nested, loopBody, iterations, defs);
+          let inner = block(loopBody, bodyEnv, current, selfCalls);
           if (t !== "if" && selfCalls.length !== callsBefore) {
             return unknown("Recursion inside a loop is unsupported.");
           }
@@ -516,26 +836,45 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           ) {
             inner = combine(inner, block([...header, ";"], new Map(env), current, selfCalls));
           }
-          if (t !== "if")
-            inner = {
-              time: product(iterations, inner.time),
-              space: inner.grows ? product(iterations, inner.space) : inner.space,
-              grows: !!inner.grows,
-            };
-          if (t !== "if" && inner.grows) {
-            const loopBody = body.slice(end + 1, endBody);
-            for (let j = 0; j < loopBody.length - 2; j++) {
-              const container = loopBody[j];
-              if (
-                identifier(container) &&
-                loopBody[j + 1] === "." &&
-                ["push_back", "push"].includes(loopBody[j + 2]!)
-              ) {
-                const key = `size:${container}`;
-                if (env.has(key)) env.set(key, sum(env.get(key)!, inner.time));
+          if (t !== "if") inner = repeat(inner, iterations);
+          // Preserve row sizes after resizing a multidimensional vector in a loop.
+          for (let j = 0; j < loopBody.length; j++) {
+            const parent = loopBody[j];
+            if (!identifier(parent) || !env.has(`elementSize:${parent}`)) continue;
+            let dot = j + 1;
+            if (loopBody[dot] === "[") dot = closeAt(loopBody, dot) + 1;
+            if (
+              loopBody[dot] !== "." ||
+              loopBody[dot + 1] !== "resize" ||
+              loopBody[dot + 2] !== "("
+            )
+              continue;
+            const endArgs = closeAt(loopBody, dot + 2);
+            const requested = expression(loopBody.slice(dot + 3, endArgs), bodyEnv);
+            env.set(`elementSize:${parent}`, sum(env.get(`elementSize:${parent}`)!, requested));
+          }
+          const range = t === "for" ? split(header, ":") : [];
+          if (range.length === 2) {
+            const element = [...(range[0] ?? [])].reverse().find(identifier);
+            const parent = range[1]?.[0];
+            if (element && parent && env.has(`elementSize:${parent}`)) {
+              const resize = loopBody.findIndex(
+                (token, j) =>
+                  token === element &&
+                  loopBody[j + 1] === "." &&
+                  loopBody[j + 2] === "resize" &&
+                  loopBody[j + 3] === "(",
+              );
+              if (resize >= 0) {
+                const endArgs = closeAt(loopBody, resize + 3);
+                env.set(
+                  `elementSize:${parent}`,
+                  expression(loopBody.slice(resize + 4, endArgs), bodyEnv),
+                );
               }
             }
           }
+          applyWrites(env, inner);
           result = combine(result, inner);
           i = endBody;
           if (t === "if" && body[i] === "else") {
@@ -555,41 +894,22 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
         if (end <= i) return unknown("A statement could not be parsed.");
         const stmt = body.slice(i, end - 1);
         let local = unit();
-        if (
-          stmt.some((token) =>
-            [
-              "new",
-              "delete",
-              "map",
-              "set",
-              "unordered_map",
-              "unordered_set",
-              "priority_queue",
-              "deque",
-              "list",
-            ].includes(token),
-          )
-        ) {
-          local = combine(
-            local,
-            unknown("Dynamic allocation or container operations are unsupported."),
-          );
+        if (stmt.some((token) => ["new", "delete"].includes(token))) {
+          local = combine(local, unknown("Dynamic allocation is unsupported."));
         }
-        // Dynamic containers and arrays count toward auxiliary storage.
-        const vector = stmt.indexOf("vector");
-        if (vector >= 0 && stmt.slice(vector + 1).includes("vector")) {
-          local = combine(local, unknown("Nested vector allocation is unsupported."));
-        }
-        if (vector >= 0) {
-          const open = stmt.findIndex((x, j) => j > vector && x === "(");
-          if (open >= 0) {
-            const size = expression(
-              split(stmt.slice(open + 1, closeAt(stmt, open)), ",")[0] ?? [],
-              env,
+        const declaration = containerDeclaration(stmt, env);
+        if (declaration) {
+          local.time = sum(local.time, declaration.time);
+          local.space = sum(local.space, declaration.storage);
+          env.set(`size:${declaration.name}`, declaration.size);
+          env.set(`storage:${declaration.name}`, declaration.storage);
+          env.set(`kind:${declaration.kind}:${declaration.name}`, constant());
+          if (declaration.elementSize !== undefined)
+            env.set(`elementSize:${declaration.name}`, declaration.elementSize);
+          if (["unordered_map", "unordered_set"].includes(declaration.kind))
+            notes.add(
+              "Hash-table operations use worst-case collision bounds; expected lookup and insertion are O(1).",
             );
-            local.space = sum(local.space, size);
-            local.time = sum(local.time, size);
-          }
         }
         for (let j = 1; j < stmt.length; j++) {
           if (
@@ -608,6 +928,15 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           local.space = sum(local.space, size);
           env.set(`size:${arrayName}`, size);
         }
+        for (let j = 0; j < stmt.length - 1; j++) {
+          const name = stmt[j];
+          if (!identifier(name) || stmt[j + 1] !== "[") continue;
+          const kind = containerKind(env, name);
+          if (kind === "map" || kind === "unordered_map") {
+            local.time = sum(local.time, operationCost(kind, env.get(`size:${name}`) ?? null));
+            addWrite(local, name);
+          }
+        }
         for (let j = 0; j < stmt.length; j++) {
           if (!identifier(stmt[j]) || stmt[j + 1] !== "(") continue;
           const name = stmt[j]!;
@@ -615,50 +944,168 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           const args = split(stmt.slice(j + 2, endCall), ",");
           const member = [".", "->"].includes(stmt[j - 1] ?? "");
           if (member) {
-            if (["push_back", "push"].includes(name)) {
-              local.grows = true;
-              const key = `size:${stmt[j - 2]}`;
-              if (env.has(key)) env.set(key, sum(env.get(key)!, constant()));
+            let receiver = stmt[j - 2]!;
+            let rowParent: string | undefined;
+            if (receiver === "]") {
+              let depth = 1;
+              let k = j - 3;
+              for (; k >= 0 && depth; k--) {
+                if (stmt[k] === "]") depth++;
+                else if (stmt[k] === "[") depth--;
+              }
+              const parent = stmt[k];
+              if (identifier(parent) && env.has(`elementSize:${parent}`)) {
+                rowParent = parent;
+                receiver = parent;
+              }
             }
+            const kind = rowParent ? "vector" : containerKind(env, receiver);
+            const size = env.get(`${rowParent ? "elementSize" : "size"}:${receiver}`) ?? null;
+            rowParent ??= [...env.keys()]
+              .find((key) => key.startsWith(`rowOf:${receiver}:`))
+              ?.split(":")[2];
             if (
+              ["push_back", "push_front", "push", "insert", "emplace", "emplace_back"].includes(
+                name,
+              )
+            ) {
+              addWrite(local, rowParent ?? receiver);
+              if (kind)
+                local.time = sum(
+                  local.time,
+                  name === "insert" && ["vector", "deque"].includes(kind)
+                    ? size
+                    : operationCost(kind, size),
+                );
+              else local = combine(local, unknown(`Method ${name} is unsupported.`));
+            } else if (
+              [
+                "find",
+                "count",
+                "lower_bound",
+                "upper_bound",
+                "erase",
+                "pop",
+                "pop_back",
+                "pop_front",
+              ].includes(name)
+            ) {
+              if (!kind) local = combine(local, unknown(`Method ${name} is unsupported.`));
+              else
+                local.time = sum(
+                  local.time,
+                  name === "erase" && ["vector", "deque"].includes(kind)
+                    ? size
+                    : operationCost(kind, size),
+                );
+            } else if (["resize", "reserve", "assign"].includes(name) && kind === "vector") {
+              const requested = expression(args[0] ?? [], env);
+              local.time = sum(local.time, sum(size, requested));
+              local.space = sum(local.space, requested);
+              if (name !== "reserve")
+                env.set(
+                  `${rowParent ? "elementSize" : "size"}:${rowParent ?? receiver}`,
+                  requested,
+                );
+              if (rowParent) addWrite(local, rowParent);
+            } else if (name === "sort" && kind === "list") {
+              local.time = sum(local.time, product(size, logarithm(size)));
+              local.space = sum(local.space, logarithm(size));
+            } else if (
               ![
                 "size",
                 "empty",
-                "push_back",
-                "pop_back",
                 "back",
                 "front",
                 "begin",
                 "end",
                 "length",
                 "top",
-                "push",
-                "pop",
+                "cbegin",
+                "cend",
               ].includes(name)
             ) {
               local = combine(local, unknown(`Method ${name} is unsupported.`));
             }
-          } else if (vector >= 0 && j > vector && stmt[j - 1] === ">") {
-            // Constructor syntax, for example vector<int> a(n).
+          } else if (declaration && name === declaration.name && stmt[j - 1] !== ".") {
+            // Container constructor syntax.
           } else if (defs.has(name)) {
             if (name === current) selfCalls.push(args);
-            else
-              local = combine(
-                local,
-                analyzeFunction(
-                  name,
-                  args.map((a) => expression(a, env)),
-                ),
+            else {
+              const fn = defs.get(name)!;
+              const bindings: Env = new Map();
+              const aliases = new Map<string, string>();
+              let copies = unit();
+              args.forEach((arg, index) => {
+                const actual = arg.length === 1 ? arg[0] : undefined;
+                const param = fn.params[index];
+                const kind = actual ? containerKind(env, actual) : undefined;
+                if (!actual || !param || !kind) return;
+                for (const prefix of ["size", "storage", "elementSize"]) {
+                  if (env.has(`${prefix}:${actual}`))
+                    bindings.set(`${prefix}:${param}`, env.get(`${prefix}:${actual}`)!);
+                }
+                bindings.set(`kind:${kind}:${param}`, constant());
+                if (fn.parameterTypes[index]?.includes("&")) aliases.set(param, actual);
+                else {
+                  const size = sum(
+                    env.get(`size:${actual}`) ?? null,
+                    env.get(`storage:${actual}`) ?? constant(),
+                  );
+                  copies = combine(copies, { time: size, space: size });
+                }
+              });
+              const cost = analyzeFunction(
+                name,
+                args.map((a) => expression(a, env)),
+                bindings,
               );
-          } else if (name === "sort" || name === "stable_sort") {
+              const writes = new Map<string, Growth>();
+              for (const [param, amount] of cost.writes ?? []) {
+                const actual = aliases.get(param);
+                if (actual) writes.set(actual, amount);
+              }
+              local = combine(local, combine(copies, { ...cost, writes, grows: writes.size > 0 }));
+            }
+          } else if (
+            [
+              "sort",
+              "stable_sort",
+              "binary_search",
+              "lower_bound",
+              "upper_bound",
+              "find",
+              "find_if",
+              "count",
+              "count_if",
+              "accumulate",
+              "reverse",
+              "fill",
+              "iota",
+              "min_element",
+              "max_element",
+              "unique",
+              "all_of",
+              "any_of",
+              "none_of",
+            ].includes(name)
+          ) {
             const range = args[0] ?? [];
             const container = range[0];
             const size = container ? (env.get(`size:${container}`) ?? null) : null;
+            const kind = container ? containerKind(env, container) : undefined;
+            const sorted = name === "sort" || name === "stable_sort";
+            const binary = ["binary_search", "lower_bound", "upper_bound"].includes(name);
+            const randomAccess = kind === "vector" || kind === "deque";
             local = combine(local, {
-              time: product(size, logarithm(size)),
-              space: name === "sort" ? logarithm(size) : size,
+              time: sorted
+                ? product(size, logarithm(size))
+                : binary && randomAccess
+                  ? logarithm(size)
+                  : size,
+              space: name === "sort" ? logarithm(size) : name === "stable_sort" ? size : constant(),
             });
-            if (!size) notes.add("The sorted range size could not be determined.");
+            if (!size) notes.add("The algorithm's range size could not be determined.");
           } else if (
             ![
               "int",
@@ -680,21 +1127,8 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           }
           // Continue scanning to account for calls nested in arguments.
         }
-        if (vector >= 0) {
-          const close = stmt.indexOf(">", vector);
-          const varName = close >= 0 ? stmt[close + 1] : undefined;
-          const open = stmt.indexOf("(");
-          if (identifier(varName) && open >= 0) {
-            env.set(
-              `size:${varName}`,
-              expression(split(stmt.slice(open + 1, closeAt(stmt, open)), ",")[0] ?? [], env),
-            );
-          } else if (identifier(varName) && !stmt.includes("=")) {
-            env.set(`size:${varName}`, constant());
-          }
-        }
         for (let j = 0; j < stmt.length - 1; j++) {
-          if (stmt[j] === ">>" && identifier(stmt[j + 1])) {
+          if (stmt.includes("cin") && stmt[j] === ">>" && identifier(stmt[j + 1])) {
             const inputName = stmt[j + 1]!;
             env.set(inputName, factor(inputName));
           }
@@ -704,12 +1138,18 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           env.set(`size:${stmt[1]}`, constant());
         }
         for (let j = 0; j < stmt.length - 1; j++) {
-          if (stmt[j] === ">>" && identifier(stmt[j + 1]) && env.has(`string:${stmt[j + 1]}`)) {
+          if (
+            stmt.includes("cin") &&
+            stmt[j] === ">>" &&
+            identifier(stmt[j + 1]) &&
+            env.has(`string:${stmt[j + 1]}`)
+          ) {
             local.space = sum(local.space, factor(stmt[j + 1]!));
             env.set(`size:${stmt[j + 1]}`, factor(stmt[j + 1]!));
           }
         }
         assignScalars(stmt, env);
+        applyWrites(env, local);
         result = combine(result, local);
         i = end;
       }
