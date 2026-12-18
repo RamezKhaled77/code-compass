@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { CompetitionPlaceholder } from "@/features/competition";
+import { LeaderboardContainer } from "@/features/competition";
 
 export const metadata: Metadata = {
   title: "Leaderboard — Code Compass",
@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function LeaderboardPage() {
-  return <CompetitionPlaceholder view="leaderboard" />;
+  return <LeaderboardContainer />;
 }

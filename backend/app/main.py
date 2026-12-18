@@ -15,7 +15,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import auth, auth_routes, problems as store
+from . import auth, auth_routes, competition, competition_routes, problems as store
+from .concurrency import SEMAPHORE
 from .sandbox import SandboxError, Workspace, compile_cpp, run_binary, trace_binary
 
 logger = logging.getLogger("cpjudge")
@@ -35,7 +36,6 @@ MIN_TEST_MEMORY_MB, MAX_TEST_MEMORY_MB = 32, 2048
 # so a multi-hundred-MB body would otherwise be fully buffered before Pydantic
 # rejects it (and its 422 echoes the whole payload back to the client).
 MAX_REQUEST_BODY_BYTES = int(os.environ.get("CPJUDGE_MAX_BODY_BYTES", 1 * 1024 * 1024))
-CONCURRENCY = int(os.environ.get("CPJUDGE_CONCURRENCY", "2"))
 
 app = FastAPI(title="CP Judge & Visual Tracer")
 
@@ -106,6 +106,7 @@ app.add_middleware(
     allow_credentials=True,
 )
 app.include_router(auth_routes.router)
+app.include_router(competition_routes.router)
 
 
 @app.middleware("http")
@@ -119,7 +120,7 @@ async def no_store_auth_responses(request: Request, call_next):
     return response
 
 
-_semaphore = asyncio.Semaphore(CONCURRENCY)
+_semaphore = SEMAPHORE
 
 
 @app.exception_handler(Exception)
@@ -139,6 +140,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 @app.on_event("startup")
 def _startup() -> None:
     store.init_db()
+    competition.init_db()
     auth.purge_expired_sessions()
     # Loud, unmistakable banner whenever local (non-Docker) execution is armed.
     from .sandbox import LOCAL_EXEC_ALLOW, MODE

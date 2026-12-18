@@ -6,7 +6,8 @@ import { useId, useState } from "react";
 
 import { CopyRecoveryCodeButton } from "@/features/auth/components/recovery-code/CopyRecoveryCodeButton";
 import { RecoveryCodeDisplay } from "@/features/auth/components/recovery-code/RecoveryCodeDisplay";
-import { AUTH_COPY, AUTH_ROUTES } from "@/features/auth/constants";
+import { AUTH_COPY } from "@/features/auth/constants";
+import { getSafeNextPath } from "@/features/auth/utils";
 import { Button } from "@/shared/components/ui/button";
 import { useSession } from "@/shared/hooks/use-session";
 
@@ -19,7 +20,7 @@ export function RecoveryCodePanel({ code }: { code: string }) {
   const continueHome = async () => {
     setContinuing(true);
     await refresh();
-    router.push(AUTH_ROUTES.home);
+    router.push(getSafeNextPath());
   };
 
   return (

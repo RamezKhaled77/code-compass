@@ -2,6 +2,8 @@
 
 **CP Judge & Visual Tracer for C++.** Code Compass lets competitive programmers judge C++ solutions against test cases (`AC` / `WA` / `TLE` / `RE` / `CE`) and trace execution step by step in an interactive player (current line, locals, call stack including recursion, arrays/vectors and index accesses). It is a real execution engine, not a toy interpreter: submissions compile with `g++` and run/trace under `gdb` inside a throwaway, resource-limited Docker container. Custom problems can be authored in the browser, and a built-in approximate JavaScript interpreter (`src/shared/lib/cpp-interpreter.ts`) keeps judge/trace usable without a backend (always labeled "Approximate — browser engine").
 
+A **daily competition** turns practice into a ladder: three C++ levels gated by timed qualification quizzes, one question per level per day, points for correctness and speed, and an all-time/weekly leaderboard. It requires an account and the backend sandbox (no browser-engine fallback).
+
 ## Tech stack
 
 - **Frontend** (`src/`): Next.js 16.5.1 (App Router) + React 19 + TypeScript 5.8; Tailwind CSS v4 via `@tailwindcss/postcss` (`postcss.config.mjs`); shadcn/ui + Radix primitives (`components.json`, RSC mode); Monaco editor via `@monaco-editor/react`.
@@ -157,6 +159,11 @@ code-compass/
     │   ├── db.py                 shared SQLite connection (WAL, busy timeout, FKs) + additive columns
     │   ├── auth.py               scrypt passwords, hashed sessions, rate limiting, auth dependencies
     │   ├── auth_routes.py        auth + admin endpoints and session-cookie handling
+    │   ├── competition.py        competition schema, quiz/attempt logic, scoring, leaderboard
+    │   ├── competition_data.py   30 competition questions (10 per level) + hidden tests
+    │   ├── competition_quiz_data.py  60 qualification MCQs (20 per level)
+    │   ├── competition_routes.py competition API routes
+    │   ├── concurrency.py        shared asyncio semaphore for sandboxed execution
     │   ├── problems.py           built-in problems (13) + SQLite schema/seeding + queries
     │   └── sandbox.py            _docker/_local exec, rlimits, Workspace, compile/run/trace
     ├── runner/
@@ -176,8 +183,12 @@ code-compass/
 src/
 ├── app/                          Next.js App Router (thin shells only)
 │   ├── layout.tsx / globals.css  root layout + global styles/fonts
-│   ├── page.tsx                  / — renders JudgeContainer via features/judge
-│   ├── problems/page.tsx         /problems — renders ProblemsContainer via features/problems
+│   ├── (app)/                    shared sidebar shell (AppShell + collapsible rail)
+│   │   ├── layout.tsx            reads the sidebar_state cookie, renders AppShell
+│   │   ├── page.tsx              / — renders JudgeContainer via features/judge
+│   │   ├── problems/page.tsx     /problems — renders ProblemsContainer via features/problems
+│   │   ├── visualizer|structures|graph-lab|comparison/page.tsx   learning labs
+│   │   └── competition/          /competition, /levels/[level], /quiz/[level], /leaderboard
 │   ├── login/page.tsx / register/page.tsx   /login + /register — render auth containers
 │   ├── forgot-password/page.tsx  /forgot-password — recovery-code password reset
 │   └── error.tsx / global-error.tsx / not-found.tsx   route error / 404 states
@@ -194,11 +205,17 @@ src/
 │   │   │                         verdict-panel/, workspace/, BackendDialog, EngineBadge, ...
 │   │   ├── constants.ts / problems-data.ts / shortcuts.ts / types.ts / utils.ts
 │   │   └── index.ts              public surface (JudgeContainer)
-│   └── problems/                 custom-problem authoring feature
-│       ├── hooks/useProblemAuthor.ts
-│       ├── components/           ProblemsContainer + problem-editor/, saved-problems/
-│       ├── constants.ts / utils.ts
-│       └── index.ts              public surface (ProblemsContainer)
+│   ├── problems/                 custom-problem authoring feature
+│   │   ├── hooks/useProblemAuthor.ts
+│   │   ├── components/           ProblemsContainer + problem-editor/, saved-problems/
+│   │   ├── constants.ts / utils.ts
+│   │   └── index.ts              public surface (ProblemsContainer)
+│   ├── competition/              daily competition feature
+│   │   ├── api.ts / types.ts / constants.ts / utils.ts
+│   │   ├── hooks/                useCompetitionOverview, useCompetitionLevel, useQuiz, useLeaderboard
+│   │   ├── components/           dashboard/, level/, quiz/, leaderboard/, shared/ (stamp, punch strip)
+│   │   └── index.ts              public surface (Competition/Level/Quiz/Leaderboard containers)
+│   └── visualizer/ structures/ graph-lab/ comparison/   algorithm and data-structure learning labs
 ├── services/
 │   ├── api.ts                    base fetch wrapper, ApiError, backend URL resolution, cookies
 │   └── auth.ts                   login/register/recover/logout/me API client
@@ -207,9 +224,9 @@ src/
     │   ├── ui/                   ~40 shadcn-style Radix primitives (button, dialog, tabs, …)
     │   ├── code-editor/          CodeEditorContainer / MonacoEditor + theme toggle
     │   ├── auth/AuthProvider.tsx session bootstrap + AuthSessionContext provider
-    │   ├── layout/               BrandMark + AccountMenu
+    │   ├── layout/               BrandMark, AccountMenu, AppShell, AppSidebar, MobileTopBar, navigation
     │   └── error/ErrorFallback.tsx
-    ├── hooks/                    use-mobile.tsx + use-session.ts auth context
+    ├── hooks/                    use-mobile.tsx, use-session.ts auth context, use-now.ts timers
     ├── lib/
     │   ├── cpp-interpreter.ts    in-browser C++ interpreter (Judge + Trace fallback)
     │   └── custom-problems.ts    localStorage CRUD + import/export for problem authoring
@@ -260,8 +277,9 @@ Run the analyzer tests with `pnpm test:complexity`.
 - `sessions(token_hash PK, user_id FK, created_at, expires_at, last_seen_at)`
 - Problems are seeded on boot from `BUILTIN` (13 problems: sum-two, reverse-array, fib-recursive, binary-search, two-sum, … most-frequent-value). Boot also creates the auth tables and uses additive `ensure_column` migrations to add `submissions.user_id` and `users.recovery_code_hash` to existing databases without dropping rows.
 - The shared connection enables foreign keys, a 5000 ms busy timeout, and WAL journaling. WAL can create `backend/cpjudge.db-wal` and `backend/cpjudge.db-shm` beside the database.
+- Competition tables (`backend/app/competition.py`): `competition_questions(id, level, position, title, kind, statement, starter, solution, explanation, time_limit_ms, memory_mb, base_points)`, `competition_tests(question_id FK, input, expected, hidden)`, `competition_quiz_questions(id, level, position, prompt, options JSON, correct, explanation)`, `competition_progress(user_id, level, quiz_passed_at)`, `competition_quiz_sessions(id, user_id, level, question_ids JSON, started_at, expires_at, submitted_at, score, passed, answers, attempt_date)`, `competition_attempts(id, user_id, level, question_id, attempt_date, started_at, finished_at, outcome, submissions, failed_submissions, tests_passed, tests_total, points, elapsed_ms)`, and `competition_attempt_submissions(attempt_id FK, code, verdict, compiler_output, results JSON, tests_passed, tests_total, points, created_at)`. Attempts are unique per user/level/day; quiz sessions are unique per user/level/day.
 
-### Endpoints (`backend/app/main.py`, `backend/app/auth_routes.py`)
+### Endpoints (`backend/app/main.py`, `backend/app/auth_routes.py`, `backend/app/competition_routes.py`)
 
 | Endpoint                                     | Method | Request                                | Success response                                                             | Route-specific errors                                                          |
 | -------------------------------------------- | ------ | -------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -278,6 +296,15 @@ Run the analyzer tests with `pnpm test:complexity`.
 | `/api/admin/users`                           | GET    | —                                      | **200** `{users: [{id, username, created_at}, ...]}`                         | 401 not signed in; 403 not an admin                                            |
 | `/api/admin/users/{username}/reset-password` | POST   | `{password}`                           | **200** `{"ok": true}`; revokes that user's sessions                         | 400 invalid password; 401 not signed in; 403 not an admin; 404 unknown user    |
 | `/api/admin/users/{username}`                | DELETE | —                                      | **200** `{"ok": true}`; deletes the user and their sessions                  | 401 not signed in; 403 not an admin; 404 unknown user                          |
+| `/api/competition/overview`                  | GET    | optional session                       | **200** levels, daily reset, stats, top-5 preview                            | —                                                                              |
+| `/api/competition/levels/{level}`            | GET    | optional session                       | **200** level detail + per-question status/review                            | 404 unknown level                                                              |
+| `/api/competition/quiz/{level}/start`        | POST   | session required                       | **200** quiz session (20 questions, no answers)                              | 401; 403 previous level locked; 409 already qualified                          |
+| `/api/competition/quiz/{level}/submit`       | POST   | `{session_id, answers}`                | **200** score, pass flag, per-question results                               | 400 invalid answers; 401; 404 unknown session                                  |
+| `/api/competition/levels/{level}/attempt`    | POST   | session required                       | **200** today's attempt (new or resumed)                                     | 401; 403 level locked; 409 no questions left                                   |
+| `/api/competition/attempts/{id}`             | GET    | session required                       | **200** attempt state (solution when finished)                               | 401; 404 unknown attempt                                                       |
+| `/api/competition/attempts/{id}/submit`      | POST   | `{code}`                               | **200** verdict, results, points, updated attempt                            | 400 submission cap; 401; 404; 503 sandbox unavailable                          |
+| `/api/competition/attempts/{id}/reveal`      | POST   | session required                       | **200** attempt with reference solution                                      | 401; 404 unknown attempt                                                       |
+| `/api/competition/leaderboard?scope=all      | week`  | GET                                    | optional session                                                             | **200** ranked entries, total competitors, current user                        | 400 invalid scope |
 
 Register, login, and recovery set the session cookie (default name `cpjudge_session`) with `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when enabled; logout deletes the server-side session and clears the cookie. Registration is the only response that returns the plaintext `recovery_code`. The frontend API client sends cookies with `credentials: "include"`. A valid session attributes `POST /api/submissions` to that user; anonymous submissions retain `user_id=NULL`. Auth and admin responses use `Cache-Control: no-store`.
 
@@ -357,6 +384,17 @@ On top of the container: the API shells to the host daemon with exactly these fl
 - Effect: re-running or visualizing unchanged code skips recompilation (warm Run ~0.99 s vs ~1.14 s cold; cached Visualize ~3.74 s vs ~4.18 s).
 - The image ID is resolved once per backend process, so restart the backend after rebuilding `cpjudge-runner` for the cache to key on the new image.
 - Semantics are unchanged: verdicts stay HTTP 200 with the verdict in the body, and time/memory limits, hidden-test masking, the trace `steps/truncated/stdout` shape, 256 KiB output clipping, and local/unsandboxed mode all behave as before.
+
+## Competition
+
+- **Levels:** easy, medium, hard. The easy quiz is open immediately; the medium quiz requires the easy quiz passed, and the hard quiz requires medium. Passing a quiz unlocks that level permanently.
+- **Qualification quiz:** 20 multiple-choice questions in 5 minutes (300 s), 14 correct to pass, one attempt per level per day. Answers are graded server-side; an expired session counts as a failed attempt and can be retried after midnight UTC.
+- **Daily questions:** each level has 10 questions. Starting a question consumes that level's day; you may submit repeatedly while it is active, and it ends when solved, when you reveal the solution, or at midnight UTC (`expired`). The reference solution and a short explanation are revealed when the attempt ends.
+- **Scoring:** `base = 100/200/300` by level, `accuracy = tests passed / total`, `speed = 1 + 0.5 × max(0, 1 − elapsed/600 s)`, `retry = max(0.5, 1 − 0.2 × failed submissions)`. Full solve: `max(base × speed × retry, 0.75 × base)`. Partial: `base × accuracy × speed × retry × 0.5`. The attempt keeps the best submission score; compile errors award 0 and do not reduce the retry bonus.
+- **Leaderboard:** sums attempt points per user, all-time or from Monday 00:00 UTC. Ties break on solved count, then earliest achievement. The current user's row and rank are returned even outside the top 50.
+- **Auth and preview:** signed-out visitors can open `/competition` and the leaderboard; starting a quiz or question requires sign-in. `?next=/competition/...` returns the learner to the same page after login, registration, and the recovery-code step.
+- **Grading:** competition code compiles and runs against hidden tests in the same Docker sandbox as the judge, sharing one concurrency semaphore. There is no browser-engine fallback; if the backend or sandbox is unavailable, the UI says so.
+- **Content verification:** `backend/tests/test_competition_content.py` checks structure, and `backend/tests/test_competition_content_docker.py` compiles every starter and runs every reference solution against its tests (Docker-marked, auto-skips without the sandbox).
 
 ## Troubleshooting
 

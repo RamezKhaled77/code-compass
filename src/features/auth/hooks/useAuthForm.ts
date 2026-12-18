@@ -7,7 +7,6 @@ import { z } from "zod";
 import {
   AUTH_COPY,
   AUTH_FORM_FIELDS,
-  AUTH_ROUTES,
   AUTH_VALIDATION_MESSAGES,
   INITIAL_AUTH_FORM_STATE,
   PASSWORD_RULES,
@@ -15,6 +14,7 @@ import {
   RESERVED_USERNAMES,
   USERNAME_RULES,
 } from "@/features/auth/constants";
+import { getSafeNextPath } from "@/features/auth/utils";
 import type {
   AuthFieldName,
   AuthFormMode,
@@ -149,7 +149,7 @@ export function useAuthForm(mode: AuthFormMode) {
         }
         await refresh();
         showSuccess(copy.successToast);
-        if (mode !== "register") router.push(AUTH_ROUTES.home);
+        if (mode !== "register") router.push(getSafeNextPath());
         return { fieldErrors: {}, values };
       } catch (error) {
         const message = error instanceof ApiError ? error.message : copy.requestFailure;

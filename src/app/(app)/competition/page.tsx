@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { CompetitionPlaceholder } from "@/features/competition";
+import { CompetitionContainer } from "@/features/competition";
 
 export const metadata: Metadata = {
   title: "Competition — Code Compass",
@@ -9,5 +9,5 @@ export const metadata: Metadata = {
 };
 
 export default function CompetitionPage() {
-  return <CompetitionPlaceholder view="competition" />;
+  return <CompetitionContainer />;
 }
