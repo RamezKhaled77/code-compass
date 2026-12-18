@@ -1,3 +1,4 @@
+import { ComplexityPanel } from "@/features/judge/components/ComplexityPanel";
 import { CompileErrorPanel } from "@/features/judge/components/verdict-panel/CompileErrorPanel";
 import { CompilerWarning } from "@/features/judge/components/verdict-panel/CompilerWarning";
 import { VerdictBadge } from "@/features/judge/components/verdict-panel/VerdictBadge";
@@ -20,6 +21,7 @@ export function VerdictPanelContainer({ data }: { data: SubmissionResponse }) {
           {passed}/{data.results.length} test cases passed
         </span>
       </div>
+      {data.complexity && <ComplexityPanel estimate={data.complexity} />}
       {data.compiler_output?.trim() && <CompilerWarning output={data.compiler_output.trim()} />}
       <div className="space-y-2">
         {data.results.map((result) => (

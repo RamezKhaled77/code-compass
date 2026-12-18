@@ -1,3 +1,5 @@
+import type { ComplexityEstimate } from "@/shared/lib/cpp-complexity";
+
 export type Verdict = "AC" | "WA" | "TLE" | "RE" | "CE";
 
 export interface TestCase {
@@ -30,6 +32,7 @@ export interface TestResult {
 }
 
 export interface SubmissionResponse {
+  complexity?: ComplexityEstimate;
   verdict: Verdict;
   compiler_output: string;
   results: TestResult[];
@@ -74,6 +77,7 @@ export interface TraceStep {
 }
 
 export interface TraceResponse {
+  complexity?: ComplexityEstimate;
   steps: TraceStep[];
   truncated: boolean;
   stdout: string;

@@ -1,3 +1,4 @@
+import { ComplexityPanel } from "@/features/judge/components/ComplexityPanel";
 import { EngineBadge } from "@/features/judge/components/EngineBadge";
 import { TracePlayerContainer } from "@/features/judge/components/trace-player/TracePlayerContainer";
 import type { EngineKind } from "@/features/judge/types";
@@ -22,6 +23,7 @@ export function TraceSection({
         <span className="font-display font-bold">Trace source</span>
         <EngineBadge engine={engine} />
       </div>
+      {trace.complexity && <ComplexityPanel estimate={trace.complexity} />}
       <TracePlayerContainer
         trace={trace}
         source={source}

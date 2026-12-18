@@ -228,6 +228,14 @@ src/
 7. **Response** — HTTP 200 `{verdict, compiler_output, results[]}`; hidden tests have their `input`/`expected`/`actual` masked to `null`.
 8. **Frontend** renders the verdict panel (`verdict-panel/VerdictPanelContainer.tsx`: verdict badge, pass count, per-test rows, WA diff) plus an `EngineBadge` showing which engine ran it.
 
+### Complexity estimates
+
+Run and Visualize compute a fresh source-based time and auxiliary-space estimate for the submitted C++ code. The same analyzer runs in the browser for built-in problems, saved custom problems, and the playground, with either execution engine. The estimate is attached to the result and remains associated with the traced source when the trace is restored.
+
+The analyzer recognizes common counted and multiplicative loops, nested loops, direct single-call recursion, basic array and vector storage, and sorting ranges with known sizes. Symbols such as `n` and `m` represent input sizes or numeric bounds. Results are upper-bound estimates under standard amortized vector operations and constant-time scalar operations. They do not measure elapsed time or memory. Unsupported constructs and recurrences can produce an Unknown result. Arbitrary C++ complexity cannot be determined exactly from source in general.
+
+Run the analyzer tests with `pnpm test:complexity`.
+
 ### Trace — end-to-end flow
 
 1. **Frontend** collects code + input (`src/features/judge/api.ts::engine.trace`); engine selection as above — browser fallback uses `src/shared/lib/cpp-interpreter.ts::traceCode`.
