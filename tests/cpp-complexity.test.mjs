@@ -165,6 +165,11 @@ test("ordered, hashed and priority containers", () => {
   );
 });
 test("multidimensional vectors and STL algorithms", () => {
+  expect(
+    "int n,m;cin>>n>>m;vector<vector<int>> a(n,vector<int>(m));sort(a.begin(),a.end());",
+    "O(log(n) · m · n)",
+    "O(m · n)",
+  );
   expect("int n,m;cin>>n>>m;vector<vector<int>> a(n,vector<int>(m));", "O(m · n)", "O(m · n)");
   expect(
     "int n,m,k;cin>>n>>m>>k;vector<vector<vector<int>>> a(n,vector<vector<int>>(m,vector<int>(k)));",

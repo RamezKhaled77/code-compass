@@ -41,6 +41,7 @@ interface ContainerDeclaration {
   storage: Growth;
   time: Growth;
   elementSize?: Growth;
+  elementStorage?: Growth;
 }
 function containerDeclaration(stmt: Token[], env: Env): ContainerDeclaration | null {
   let start = 0;
@@ -55,6 +56,7 @@ function containerDeclaration(stmt: Token[], env: Env): ContainerDeclaration | n
   let storage: Growth = constant();
   let time: Growth = constant();
   let elementSize: Growth | undefined;
+  let elementStorage: Growth | undefined;
   const nested = stmt.slice(start + 2, end).includes("vector");
   if (nested && kind !== "vector")
     return { kind, name, size: null, storage: null, time: null, elementSize: null };
@@ -78,6 +80,7 @@ function containerDeclaration(stmt: Token[], env: Env): ContainerDeclaration | n
       );
       elementSize = childDeclaration?.size ?? null;
       const childStorage = childDeclaration?.storage ?? null;
+      elementStorage = childStorage;
       storage = sum(storage, sum(childStorage, product(size, childStorage)));
       time = sum(time, storage);
     }
@@ -92,7 +95,15 @@ function containerDeclaration(stmt: Token[], env: Env): ContainerDeclaration | n
   }
   return elementSize === undefined
     ? { kind, name, size, storage, time }
-    : { kind, name, size, storage, time, elementSize };
+    : {
+        kind,
+        name,
+        size,
+        storage,
+        time,
+        elementSize,
+        elementStorage: elementStorage === undefined ? constant() : elementStorage,
+      };
 }
 const constant = (): Growth => [new Map()];
 const factor = (name: string): Growth => [new Map([[name, 1]])];
@@ -906,6 +917,8 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
           env.set(`kind:${declaration.kind}:${declaration.name}`, constant());
           if (declaration.elementSize !== undefined)
             env.set(`elementSize:${declaration.name}`, declaration.elementSize);
+          if (declaration.elementStorage !== undefined)
+            env.set(`elementStorage:${declaration.name}`, declaration.elementStorage);
           if (["unordered_map", "unordered_set"].includes(declaration.kind))
             notes.add(
               "Hash-table operations use worst-case collision bounds; expected lookup and insertion are O(1).",
@@ -1041,7 +1054,7 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
                 const param = fn.params[index];
                 const kind = actual ? containerKind(env, actual) : undefined;
                 if (!actual || !param || !kind) return;
-                for (const prefix of ["size", "storage", "elementSize"]) {
+                for (const prefix of ["size", "storage", "elementSize", "elementStorage"]) {
                   if (env.has(`${prefix}:${actual}`))
                     bindings.set(`${prefix}:${param}`, env.get(`${prefix}:${actual}`)!);
                 }
@@ -1097,12 +1110,22 @@ export function estimateCppComplexity(source: string): ComplexityEstimate {
             const sorted = name === "sort" || name === "stable_sort";
             const binary = ["binary_search", "lower_bound", "upper_bound"].includes(name);
             const randomAccess = kind === "vector" || kind === "deque";
+            const elementKey = `elementStorage:${container}`;
+            const elementWork = env.has(elementKey) ? env.get(elementKey)! : constant();
+            const customComparator = sorted && args.length > 2;
+            if (customComparator) {
+              local = combine(local, unknown("Custom sorting comparators are unsupported."));
+              continue;
+            }
             local = combine(local, {
-              time: sorted
-                ? product(size, logarithm(size))
-                : binary && randomAccess
-                  ? logarithm(size)
-                  : size,
+              time: product(
+                elementWork,
+                sorted
+                  ? product(size, logarithm(size))
+                  : binary && randomAccess
+                    ? logarithm(size)
+                    : size,
+              ),
               space: name === "sort" ? logarithm(size) : name === "stable_sort" ? size : constant(),
             });
             if (!size) notes.add("The algorithm's range size could not be determined.");
