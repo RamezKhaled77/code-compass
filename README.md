@@ -232,7 +232,7 @@ src/
 
 Run and Visualize compute a fresh source-based time and auxiliary-space estimate for the submitted C++ code. The same analyzer runs in the browser for built-in problems, saved custom problems, and the playground, with either execution engine. The estimate is attached to the result and remains associated with the traced source when the trace is restored.
 
-The analyzer recognizes common counted and multiplicative loops, nested loops, direct single-call recursion, basic array and vector storage, and sorting ranges with known sizes. Symbols such as `n` and `m` represent input sizes or numeric bounds. Results are upper-bound estimates under standard amortized vector operations and constant-time scalar operations. They do not measure elapsed time or memory. Unsupported constructs and recurrences can produce an Unknown result. Arbitrary C++ complexity cannot be determined exactly from source in general.
+The analyzer recognizes common counted, multiplicative, square-root, and nested loops, binary searches with midpoint updates, range loops over known sizes, common direct and branching recurrences, basic array and vector storage, and sorting ranges with known sizes. Symbols such as `n` and `m` represent input sizes or numeric bounds. Results are upper-bound estimates under standard amortized vector operations and constant-time scalar operations. They do not measure elapsed time or memory. Unsupported constructs and recurrences can produce an Unknown result. Arbitrary C++ complexity cannot be determined exactly from source in general.
 
 Run the analyzer tests with `pnpm test:complexity`.
 
