@@ -12,7 +12,15 @@ import {
 } from "lucide-react";
 import { MotionConfig } from "motion/react";
 
+import { FilterButton } from "@/features/learning/FilterButton";
 import { Button } from "@/shared/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/shared/components/ui/select";
 import {
   createStructure,
   kinds,
@@ -46,15 +54,15 @@ export function StructuresLab() {
           <aside className="panel space-y-1 p-3" aria-label="Data structures">
             <h2 className="mb-2 px-2 font-display text-sm font-bold">Structures</h2>
             {kinds.map((kind) => (
-              <button
+              <FilterButton
                 key={kind}
-                type="button"
-                aria-pressed={selected === kind}
+                active={selected === kind}
+                layoutId="structures-kind-active"
                 onClick={() => setSelected(kind)}
-                className={`w-full rounded-md border px-2.5 py-2 text-left text-sm transition-colors ${selected === kind ? "border-ink bg-primary font-semibold text-primary-foreground" : "border-transparent hover:border-ink/30 hover:bg-band"}`}
+                className="h-auto min-h-9 w-full justify-start px-2.5 py-2 text-left text-sm"
               >
                 {structures[kind].name}
-              </button>
+              </FilterButton>
             ))}
           </aside>
           <div className="min-w-0">
@@ -225,17 +233,21 @@ function StructurePlayer({ kind, visible }: { kind: StructureKind; visible: bool
               </Button>
               <label className="ml-auto flex items-center gap-2 text-xs font-semibold">
                 Speed
-                <select
-                  className="rounded border border-ink bg-paper px-2 py-1 font-mono"
-                  value={speed}
-                  onChange={(event) => setSpeed(Number(event.target.value))}
-                >
-                  {[0.5, 1, 2, 4].map((v) => (
-                    <option key={v} value={v}>
-                      {v}×
-                    </option>
-                  ))}
-                </select>
+                <Select value={String(speed)} onValueChange={(value) => setSpeed(Number(value))}>
+                  <SelectTrigger
+                    aria-label="Playback speed"
+                    className="h-8 w-20 border-ink bg-paper px-2 font-mono text-xs shadow-none"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[0.5, 1, 2, 4].map((value) => (
+                      <SelectItem key={value} value={String(value)} className="font-mono text-xs">
+                        {value}×
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </label>
             </div>
             <input
@@ -266,11 +278,10 @@ function StructurePlayer({ kind, visible }: { kind: StructureKind; visible: bool
         <h2 className="font-display text-lg font-bold">Operations</h2>
         <div className="flex flex-wrap gap-2">
           {definition.operations.map((item) => (
-            <Button
+            <FilterButton
               key={item.id}
-              size="sm"
-              variant={operation === item.id ? "default" : "outline"}
-              aria-pressed={operation === item.id}
+              active={operation === item.id}
+              layoutId={`structure-${kind}-operation-active`}
               disabled={busy}
               onClick={() => {
                 setOperation(item.id);
@@ -278,7 +289,7 @@ function StructurePlayer({ kind, visible }: { kind: StructureKind; visible: bool
               }}
             >
               {item.label}
-            </Button>
+            </FilterButton>
           ))}
         </div>
         <p className="font-mono text-xs text-muted-foreground">

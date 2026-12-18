@@ -1,9 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { FilterButton } from "@/features/learning/FilterButton";
 import { Playback } from "@/features/learning/Playback";
 import { usePlayback } from "@/features/learning/usePlayback";
 import { Button } from "@/shared/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/shared/components/ui/select";
 import { GraphCanvas } from "./GraphCanvas";
 import {
   compatible,
@@ -17,12 +25,14 @@ import {
 } from "./model";
 
 type Mode = "move" | "connect" | "delete";
+type Preset = "weighted" | "dag" | "simple";
 const field = "rounded border border-ink bg-paper px-3 py-2 text-sm";
 const edgeName = (from: number, to: number, directed: boolean) =>
   vertexLabel(from) + (directed ? " → " : " — ") + vertexLabel(to);
 
 export function GraphLab() {
   const [graph, setGraph] = useState<Graph>(() => graphPreset("weighted"));
+  const [selectedPreset, setSelectedPreset] = useState<Preset | null>("weighted");
   const [algorithm, setAlgorithm] = useState<GraphAlgorithm>("dijkstra");
   const [start, setStart] = useState(0);
   const [goal, setGoal] = useState(5);
@@ -48,11 +58,12 @@ export function GraphLab() {
     if (!ids.includes(to)) setTo(ids[ids.length - 1]!);
     if (!compatible(algorithm, next.directed)) setAlgorithm(next.directed ? "topological" : "prim");
     setGraph(next);
+    setSelectedPreset(null);
     setSelectedEdge(null);
     setError("");
     player.reset();
   }
-  function preset(value: "weighted" | "dag" | "simple") {
+  function preset(value: Preset) {
     const next = graphPreset(value);
     setStart(0);
     setGoal(5);
@@ -60,6 +71,7 @@ export function GraphLab() {
     setTo(1);
     setMode("move");
     update(next);
+    setSelectedPreset(value);
     setAlgorithm(value === "dag" ? "topological" : value === "weighted" ? "dijkstra" : "bfs");
   }
   function readWeight() {
@@ -144,10 +156,10 @@ export function GraphLab() {
       setError(cause instanceof Error ? cause.message : "Invalid weight.");
     }
   }
-  const vertexOptions = graph.vertices.map((v) => (
-    <option key={v.id} value={v.id}>
-      {vertexLabel(v.id)}
-    </option>
+  const vertexOptions = graph.vertices.map((vertex) => (
+    <SelectItem key={vertex.id} value={String(vertex.id)}>
+      {vertexLabel(vertex.id)}
+    </SelectItem>
   ));
 
   return (
@@ -179,20 +191,19 @@ export function GraphLab() {
             </div>
             <div className="space-y-4 p-4">
               <div className="flex flex-wrap gap-2">
-                {(["move", "connect", "delete"] as const).map((m) => (
-                  <Button
-                    key={m}
-                    size="sm"
-                    variant={mode === m ? "default" : "outline"}
-                    aria-pressed={mode === m}
+                {(["move", "connect", "delete"] as const).map((item) => (
+                  <FilterButton
+                    key={item}
+                    active={mode === item}
+                    layoutId="graph-lab-mode-active"
                     onClick={() => {
-                      setMode(m);
+                      setMode(item);
                       setSelectedVertex(null);
                       setError("");
                     }}
                   >
-                    {m[0]!.toUpperCase() + m.slice(1)}
-                  </Button>
+                    {item[0]!.toUpperCase() + item.slice(1)}
+                  </FilterButton>
                 ))}
                 <Button
                   size="sm"
@@ -251,21 +262,27 @@ export function GraphLab() {
           <aside className="space-y-4">
             <section className="panel space-y-3 p-4">
               <h2 className="font-display text-lg font-bold">Algorithm</h2>
-              <select
-                aria-label="Algorithm"
-                className={field + " w-full"}
+              <Select
                 value={algorithm}
-                onChange={(e) => {
-                  setAlgorithm(e.target.value as GraphAlgorithm);
+                onValueChange={(value) => {
+                  setAlgorithm(value as GraphAlgorithm);
                   player.reset();
                 }}
               >
-                {graphAlgorithmIds.map((id) => (
-                  <option key={id} value={id} disabled={!compatible(id, graph.directed)}>
-                    {graphAlgorithms[id].name}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label="Algorithm"
+                  className="w-full border-ink bg-paper shadow-none"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {graphAlgorithmIds.map((id) => (
+                    <SelectItem key={id} value={id} disabled={!compatible(id, graph.directed)}>
+                      {graphAlgorithms[id].name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <p className="text-sm text-muted-foreground">
                 {graphAlgorithms[algorithm].description}
               </p>
@@ -273,29 +290,33 @@ export function GraphLab() {
               <div className="flex flex-wrap gap-3">
                 <label className="space-y-1 text-xs font-semibold">
                   Start
-                  <select
-                    className={field + " block"}
-                    value={start}
-                    onChange={(e) => {
-                      setStart(Number(e.target.value));
+                  <Select
+                    value={String(start)}
+                    onValueChange={(value) => {
+                      setStart(Number(value));
                       player.reset();
                     }}
                   >
-                    {vertexOptions}
-                  </select>
+                    <SelectTrigger className="w-24 border-ink bg-paper shadow-none">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>{vertexOptions}</SelectContent>
+                  </Select>
                 </label>
                 <label className="space-y-1 text-xs font-semibold">
                   Destination (Dijkstra)
-                  <select
-                    className={field + " block"}
-                    value={goal}
-                    onChange={(e) => {
-                      setGoal(Number(e.target.value));
+                  <Select
+                    value={String(goal)}
+                    onValueChange={(value) => {
+                      setGoal(Number(value));
                       player.reset();
                     }}
                   >
-                    {vertexOptions}
-                  </select>
+                    <SelectTrigger className="w-24 border-ink bg-paper shadow-none">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>{vertexOptions}</SelectContent>
+                  </Select>
                 </label>
               </div>
             </section>
@@ -318,31 +339,34 @@ export function GraphLab() {
                     ["simple", "Unweighted"],
                   ] as const
                 ).map(([id, name]) => (
-                  <Button key={id} size="sm" variant="outline" onClick={() => preset(id)}>
+                  <FilterButton
+                    key={id}
+                    active={selectedPreset === id}
+                    layoutId="graph-lab-preset-active"
+                    onClick={() => preset(id)}
+                  >
                     {name}
-                  </Button>
+                  </FilterButton>
                 ))}
               </div>
               <div className="flex flex-wrap items-end gap-2">
                 <label className="space-y-1 text-xs font-semibold">
                   From
-                  <select
-                    className={field + " block"}
-                    value={from}
-                    onChange={(e) => setFrom(Number(e.target.value))}
-                  >
-                    {vertexOptions}
-                  </select>
+                  <Select value={String(from)} onValueChange={(value) => setFrom(Number(value))}>
+                    <SelectTrigger className="w-24 border-ink bg-paper shadow-none">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>{vertexOptions}</SelectContent>
+                  </Select>
                 </label>
                 <label className="space-y-1 text-xs font-semibold">
                   To
-                  <select
-                    className={field + " block"}
-                    value={to}
-                    onChange={(e) => setTo(Number(e.target.value))}
-                  >
-                    {vertexOptions}
-                  </select>
+                  <Select value={String(to)} onValueChange={(value) => setTo(Number(value))}>
+                    <SelectTrigger className="w-24 border-ink bg-paper shadow-none">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>{vertexOptions}</SelectContent>
+                  </Select>
                 </label>
                 <label className="space-y-1 text-xs font-semibold">
                   Weight
@@ -359,23 +383,27 @@ export function GraphLab() {
               </div>
               <label className="block space-y-1 text-xs font-semibold">
                 Existing edges
-                <select
-                  className={field + " block w-full"}
-                  value={selectedEdge ?? ""}
-                  onChange={(e) => {
-                    const id = e.target.value === "" ? null : Number(e.target.value);
+                <Select
+                  value={selectedEdge === null ? "none" : String(selectedEdge)}
+                  onValueChange={(value) => {
+                    const id = value === "none" ? null : Number(value);
                     setSelectedEdge(id);
                     const found = graph.edges.find((item) => item.id === id);
                     if (found) setWeight(String(found.weight));
                   }}
                 >
-                  <option value="">Select an edge</option>
-                  {graph.edges.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {edgeName(e.from, e.to, graph.directed)} · {e.weight}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger className="w-full border-ink bg-paper shadow-none">
+                    <SelectValue placeholder="Select an edge" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Select an edge</SelectItem>
+                    {graph.edges.map((edge) => (
+                      <SelectItem key={edge.id} value={String(edge.id)}>
+                        {edgeName(edge.from, edge.to, graph.directed)} · {edge.weight}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </label>
               {edge && (
                 <div className="flex flex-wrap gap-2">

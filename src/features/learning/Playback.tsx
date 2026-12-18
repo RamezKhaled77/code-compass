@@ -4,6 +4,13 @@ import type { usePlayback } from "./usePlayback";
 import { ChevronLeft, ChevronRight, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 
 import { Button } from "@/shared/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/shared/components/ui/select";
 
 export function Playback({ player }: { player: ReturnType<typeof usePlayback> }) {
   return (
@@ -45,17 +52,24 @@ export function Playback({ player }: { player: ReturnType<typeof usePlayback> })
         </Button>
         <label className="ml-auto flex items-center gap-2 text-xs font-semibold">
           Speed
-          <select
-            className="rounded border border-ink bg-paper px-2 py-1 font-mono"
-            value={player.speed}
-            onChange={(event) => player.setSpeed(Number(event.target.value))}
+          <Select
+            value={String(player.speed)}
+            onValueChange={(value) => player.setSpeed(Number(value))}
           >
-            {[0.5, 1, 2, 4].map((v) => (
-              <option key={v} value={v}>
-                {v}×
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              aria-label="Playback speed"
+              className="h-8 w-20 border-ink bg-paper px-2 font-mono text-xs shadow-none"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {[0.5, 1, 2, 4].map((value) => (
+                <SelectItem key={value} value={String(value)} className="font-mono text-xs">
+                  {value}×
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </label>
       </div>
       <input

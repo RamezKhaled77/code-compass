@@ -14,15 +14,24 @@ import {
   type GraphAlgorithm,
   type GraphFrame,
 } from "@/features/graph-lab/model";
+import { FilterButton } from "@/features/learning/FilterButton";
 import { Playback } from "@/features/learning/Playback";
 import { usePlayback } from "@/features/learning/usePlayback";
 import { algorithms, defaultValues, type AlgorithmId } from "@/features/visualizer/catalog";
 import { arraySteps, parseValues, type ArrayStep } from "@/features/visualizer/engine";
 import { ArrayStage } from "@/features/visualizer/VisualStage";
 import { Button } from "@/shared/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/shared/components/ui/select";
 
 type ArrayId = Exclude<AlgorithmId, "bfs" | "dfs">;
 type Mode = "Sorting" | "Searching" | "Graphs";
+type GraphPreset = "simple" | "weighted" | "dag";
 const field = "rounded border border-ink bg-paper px-3 py-2 text-sm";
 
 export function Comparison() {
@@ -41,15 +50,14 @@ export function Comparison() {
         </div>
         <div className="flex flex-wrap gap-2" aria-label="Comparison category">
           {(["Sorting", "Searching", "Graphs"] as const).map((item) => (
-            <Button
+            <FilterButton
               key={item}
-              size="sm"
-              variant={mode === item ? "default" : "outline"}
-              aria-pressed={mode === item}
+              active={mode === item}
+              layoutId="comparison-category-active"
               onClick={() => setMode(item)}
             >
               {item}
-            </Button>
+            </FilterButton>
           ))}
         </div>
         {mode === "Graphs" ? <GraphComparison /> : <ArrayComparison key={mode} mode={mode} />}
@@ -154,17 +162,18 @@ function ArrayComparison({ mode }: { mode: "Sorting" | "Searching" }) {
               <div className="space-y-2 border-b-[1.5px] border-ink bg-band p-3">
                 <label className="block space-y-1 text-xs font-semibold">
                   {side === "left" ? "Left algorithm" : "Right algorithm"}
-                  <select
-                    className={field + " block w-full"}
-                    value={id}
-                    onChange={(e) => choose(side, e.target.value as ArrayId)}
-                  >
-                    {options.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={id} onValueChange={(value) => choose(side, value as ArrayId)}>
+                    <SelectTrigger className="w-full border-ink bg-paper shadow-none">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {options.map((algorithm) => (
+                        <SelectItem key={algorithm.id} value={algorithm.id}>
+                          {algorithm.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </label>
                 <div className="flex flex-wrap gap-2 font-mono text-xs">
                   <span className="chip bg-paper">Time {info.time}</span>
@@ -229,6 +238,7 @@ function parseGraphEdges(text: string, graph: Graph): Graph {
 
 function GraphComparison() {
   const [graph, setGraph] = useState(() => graphPreset("simple"));
+  const [selectedPreset, setSelectedPreset] = useState<GraphPreset | null>("simple");
   const [draft, setDraft] = useState(() => edgeText(graph));
   const [left, setLeft] = useState<GraphAlgorithm>("bfs");
   const [right, setRight] = useState<GraphAlgorithm>("dfs");
@@ -244,9 +254,10 @@ function GraphComparison() {
     [graph, right, start, goal],
   );
   const player = usePlayback(Math.max(leftSteps.length, rightSteps.length));
-  function preset(id: "simple" | "weighted" | "dag") {
+  function preset(id: GraphPreset) {
     const next = graphPreset(id);
     setGraph(next);
+    setSelectedPreset(id);
     setDraft(edgeText(next));
     setError("");
     if (!compatible(left, next.directed)) setLeft(next.directed ? "topological" : "bfs");
@@ -256,6 +267,7 @@ function GraphComparison() {
   function apply() {
     try {
       setGraph(parseGraphEdges(draft, graph));
+      setSelectedPreset(null);
       setError("");
       player.reset();
     } catch (cause) {
@@ -274,9 +286,14 @@ function GraphComparison() {
               ["dag", "Directed acyclic"],
             ] as const
           ).map(([id, label]) => (
-            <Button key={id} size="sm" variant="outline" onClick={() => preset(id)}>
+            <FilterButton
+              key={id}
+              active={selectedPreset === id}
+              layoutId="comparison-graph-preset-active"
+              onClick={() => preset(id)}
+            >
               {label}
-            </Button>
+            </FilterButton>
           ))}
         </div>
         <div className="flex flex-wrap items-end gap-3">
@@ -294,20 +311,24 @@ function GraphComparison() {
           {(["Start", "Destination"] as const).map((label) => (
             <label key={label} className="space-y-1 text-xs font-semibold">
               {label}
-              <select
-                className={field + " block"}
-                value={label === "Start" ? start : goal}
-                onChange={(e) => {
-                  (label === "Start" ? setStart : setGoal)(Number(e.target.value));
+              <Select
+                value={String(label === "Start" ? start : goal)}
+                onValueChange={(value) => {
+                  (label === "Start" ? setStart : setGoal)(Number(value));
                   player.reset();
                 }}
               >
-                {graph.vertices.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {vertexLabel(v.id)}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger className="w-24 border-ink bg-paper shadow-none">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {graph.vertices.map((vertex) => (
+                    <SelectItem key={vertex.id} value={String(vertex.id)}>
+                      {vertexLabel(vertex.id)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </label>
           ))}
         </div>
@@ -331,20 +352,28 @@ function GraphComparison() {
               <div className="space-y-2 border-b-[1.5px] border-ink bg-band p-3">
                 <label className="block space-y-1 text-xs font-semibold">
                   {side === "left" ? "Left algorithm" : "Right algorithm"}
-                  <select
-                    className={field + " block w-full"}
+                  <Select
                     value={id}
-                    onChange={(e) => {
-                      (side === "left" ? setLeft : setRight)(e.target.value as GraphAlgorithm);
+                    onValueChange={(value) => {
+                      (side === "left" ? setLeft : setRight)(value as GraphAlgorithm);
                       player.reset();
                     }}
                   >
-                    {graphAlgorithmIds.map((a) => (
-                      <option key={a} value={a} disabled={!compatible(a, graph.directed)}>
-                        {graphAlgorithms[a].name}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger className="w-full border-ink bg-paper shadow-none">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {graphAlgorithmIds.map((algorithm) => (
+                        <SelectItem
+                          key={algorithm}
+                          value={algorithm}
+                          disabled={!compatible(algorithm, graph.directed)}
+                        >
+                          {graphAlgorithms[algorithm].name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </label>
                 <span className="chip bg-paper font-mono">Time {graphAlgorithms[id].time}</span>
               </div>

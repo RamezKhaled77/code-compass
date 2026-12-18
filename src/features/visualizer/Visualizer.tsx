@@ -14,7 +14,15 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
+import { FilterButton } from "@/features/learning/FilterButton";
 import { Button } from "@/shared/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/shared/components/ui/select";
 import {
   algorithms,
   categories,
@@ -62,19 +70,15 @@ export function Visualizer() {
                     {algorithms
                       .filter((item) => item.category === category)
                       .map((item) => (
-                        <button
+                        <FilterButton
                           key={item.id}
-                          type="button"
+                          active={selected === item.id}
+                          layoutId="visualizer-algorithm-active"
                           onClick={() => setSelected(item.id)}
-                          aria-pressed={selected === item.id}
-                          className={`w-full rounded-md border px-2.5 py-2 text-left text-sm transition-colors ${
-                            selected === item.id
-                              ? "border-ink bg-primary font-semibold text-primary-foreground"
-                              : "border-transparent hover:border-ink/30 hover:bg-band"
-                          }`}
+                          className="h-auto min-h-9 w-full justify-start px-2.5 py-2 text-left text-sm"
                         >
                           {item.name}
-                        </button>
+                        </FilterButton>
                       ))}
                   </div>
                 </section>
@@ -256,17 +260,21 @@ function Player({ algorithm }: { algorithm: Algorithm }) {
               </Button>
               <label className="ml-auto flex items-center gap-2 text-xs font-semibold">
                 Speed
-                <select
-                  className="rounded border border-ink bg-paper px-2 py-1 font-mono"
-                  value={speed}
-                  onChange={(e) => setSpeed(Number(e.target.value))}
-                >
-                  {[0.5, 1, 2, 4].map((v) => (
-                    <option key={v} value={v}>
-                      {v}×
-                    </option>
-                  ))}
-                </select>
+                <Select value={String(speed)} onValueChange={(value) => setSpeed(Number(value))}>
+                  <SelectTrigger
+                    aria-label="Playback speed"
+                    className="h-8 w-20 border-ink bg-paper px-2 font-mono text-xs shadow-none"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[0.5, 1, 2, 4].map((value) => (
+                      <SelectItem key={value} value={String(value)} className="font-mono text-xs">
+                        {value}×
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </label>
             </div>
             <input
@@ -304,34 +312,39 @@ function Player({ algorithm }: { algorithm: Algorithm }) {
             <div className="flex flex-wrap gap-3">
               <label className="space-y-1 text-xs font-semibold">
                 Vertices
-                <select
-                  className="block rounded border border-ink bg-paper px-3 py-2"
+                <Select
                   value={countDraft}
-                  onChange={(e) => {
-                    setCountDraft(e.target.value);
+                  onValueChange={(value) => {
+                    setCountDraft(value);
                     setStartDraft("0");
                   }}
                 >
-                  {[2, 3, 4, 5, 6, 7, 8].map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger className="w-24 border-ink bg-paper shadow-none">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[2, 3, 4, 5, 6, 7, 8].map((value) => (
+                      <SelectItem key={value} value={String(value)}>
+                        {value}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </label>
               <label className="space-y-1 text-xs font-semibold">
                 Start
-                <select
-                  className="block rounded border border-ink bg-paper px-3 py-2"
-                  value={startDraft}
-                  onChange={(e) => setStartDraft(e.target.value)}
-                >
-                  {labels.slice(0, Number(countDraft)).map((v, i) => (
-                    <option key={v} value={i}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                <Select value={startDraft} onValueChange={setStartDraft}>
+                  <SelectTrigger className="w-24 border-ink bg-paper shadow-none">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {labels.slice(0, Number(countDraft)).map((label, index) => (
+                      <SelectItem key={label} value={String(index)}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </label>
             </div>
             <label className="block space-y-1 text-xs font-semibold">
