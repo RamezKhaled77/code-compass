@@ -44,11 +44,15 @@ export function FeedRow({ item }: { item: FeedItem }) {
           {item.score}
           <span className="sr-only"> votes</span>
         </span>
-        <span className="inline-flex items-center gap-1">
+        <Link
+          href={`/community/${item.id}#comments`}
+          scroll={false}
+          className="inline-flex min-h-8 min-w-9 cursor-pointer items-center justify-center gap-1 rounded-md border border-ink/20 px-2 transition-colors hover:border-accent/40 hover:bg-accent/15 focus-visible:bg-accent/15 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+        >
           <MessageSquare className="size-3.5" aria-hidden="true" />
           {item.comment_count}
-          <span className="sr-only"> comments</span>
-        </span>
+          <span className="sr-only">{item.comment_count === 1 ? " comment" : " comments"}</span>
+        </Link>
       </div>
     </li>
   );

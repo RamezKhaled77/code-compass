@@ -48,7 +48,7 @@ export function CommentRow({
         anchor.current?.click();
       }}
       className={cn(
-        "min-w-0 cursor-pointer scroll-mt-20 px-4 py-5 transition-colors duration-200 target:bg-band hover:bg-band/65 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring motion-reduce:transition-none sm:px-6",
+        "min-w-0 cursor-pointer scroll-mt-20 px-4 py-5 transition-colors duration-200 target:bg-accent/15 hover:bg-accent/10 target:hover:bg-accent/20 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring motion-reduce:transition-none sm:px-6",
         comment.accepted && "bg-band/35",
       )}
     >
@@ -69,6 +69,20 @@ export function CommentRow({
           <a
             ref={anchor}
             href={`#${commentId}`}
+            onClick={(event) => {
+              if (
+                window.location.hash !== `#${commentId}` ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              const row = document.getElementById(commentId);
+              row?.focus({ preventScroll: true });
+              row?.scrollIntoView({ block: "start" });
+            }}
             aria-label="Link to this comment"
             title="Link to this comment"
           >

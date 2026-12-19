@@ -25,10 +25,10 @@ export function CommentsSection({
   const { comments, post, viewer } = detail;
   useEffect(() => {
     const hash = window.location.hash;
-    if (!/^#comment-\d+$/.test(hash)) return;
-    const comment = document.getElementById(hash.slice(1));
-    comment?.focus({ preventScroll: true });
-    comment?.scrollIntoView({ block: "start" });
+    if (hash !== "#comments" && !/^#comment-\d+$/.test(hash)) return;
+    const target = document.getElementById(hash.slice(1));
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "start" });
   }, [postId]);
 
   return (
