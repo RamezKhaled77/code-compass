@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
@@ -22,6 +22,8 @@ interface Result {
   failure?: string;
 }
 
+type FeedbackTarget = "post" | "comments";
+
 export function DetailContainer({ postId }: { postId: string }) {
   const router = useRouter();
   const { status, user } = useSession();
@@ -30,7 +32,12 @@ export function DetailContainer({ postId }: { postId: string }) {
   const [result, setResult] = useState<Result>();
   const [revision, setRevision] = useState(0);
   const [working, setWorking] = useState(false);
-  const [feedback, setFeedback] = useState<{ scope: string; text: string; error: boolean }>();
+  const [feedback, setFeedback] = useState<{
+    scope: string;
+    text: string;
+    error: boolean;
+    target: FeedbackTarget;
+  }>();
   const workingRef = useRef(false);
   const currentResult = result?.scope === scope ? result : undefined;
   const refreshing = currentResult?.revision !== revision;
@@ -59,7 +66,11 @@ export function DetailContainer({ postId }: { postId: string }) {
     router.push(signInLink(returnPath));
   }
 
-  async function act(run: () => Promise<unknown>, success: string) {
+  async function act(
+    run: () => Promise<unknown>,
+    success: string,
+    target: FeedbackTarget = "post",
+  ) {
     if (status !== "authenticated") {
       signIn();
       return false;
@@ -70,7 +81,7 @@ export function DetailContainer({ postId }: { postId: string }) {
     setFeedback(undefined);
     try {
       await run();
-      setFeedback({ scope, text: success, error: false });
+      setFeedback({ scope, text: success, error: false, target });
       setRevision((value) => value + 1);
       return true;
     } catch (error) {
@@ -81,6 +92,7 @@ export function DetailContainer({ postId }: { postId: string }) {
           scope,
           text: error instanceof ApiError ? error.message : "The action could not be completed.",
           error: true,
+          target,
         });
         if (error instanceof ApiError && error.status === 404) {
           setRevision((value) => value + 1);
@@ -95,6 +107,14 @@ export function DetailContainer({ postId }: { postId: string }) {
 
   const detail = currentResult?.detail;
   const currentFeedback = feedback?.scope === scope ? feedback : undefined;
+  const feedbackMessage = currentFeedback && (
+    <p
+      role={currentFeedback.error ? "alert" : "status"}
+      className={currentFeedback.error ? "text-sm text-destructive" : "text-sm"}
+    >
+      {currentFeedback.text}
+    </p>
+  );
 
   return (
     <main className="mx-auto w-full max-w-[68rem] space-y-6 px-4 py-6 sm:px-8 sm:py-9">
@@ -105,14 +125,7 @@ export function DetailContainer({ postId }: { postId: string }) {
         <ArrowLeft className="size-4" aria-hidden="true" />
         Community
       </Link>
-      {currentFeedback && (
-        <p
-          role={currentFeedback.error ? "alert" : "status"}
-          className={currentFeedback.error ? "text-sm text-destructive" : "text-sm"}
-        >
-          {currentFeedback.text}
-        </p>
-      )}
+      {(currentFeedback?.target === "post" || !detail) && feedbackMessage}
       {!currentResult && (
         <div className="panel-raised space-y-4 p-6" role="status" aria-label="Loading discussion">
           <Skeleton className="h-8 w-2/3" />
@@ -139,8 +152,9 @@ export function DetailContainer({ postId }: { postId: string }) {
             key={scope}
             detail={detail}
             disabled={working || refreshing}
-            act={act}
+            act={(run, success) => act(run, success, "comments")}
             postId={postId}
+            feedback={currentFeedback?.target === "comments" ? feedbackMessage : null}
           />
         </>
       )}

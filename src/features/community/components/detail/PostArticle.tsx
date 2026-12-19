@@ -1,4 +1,4 @@
-﻿import { Check, Cpu } from "lucide-react";
+import { Check, Cpu, MessageSquare } from "lucide-react";
 
 import { AuthorLine } from "@/features/community/components/AuthorLine";
 import { CommunityMarkdown } from "@/features/community/components/CommunityMarkdown";
@@ -6,6 +6,7 @@ import { ThreadActions } from "@/features/community/components/detail/ThreadActi
 import type { RunAction } from "@/features/community/components/detail/types";
 import type { CommunityDetail } from "@/features/community/types";
 import { TracePlayerContainer } from "@/features/judge";
+import { Button } from "@/shared/components/ui/button";
 
 export function PostArticle({
   detail,
@@ -16,7 +17,7 @@ export function PostArticle({
   disabled: boolean;
   act: RunAction;
 }) {
-  const { post, viewer } = detail;
+  const { comments, post, viewer } = detail;
   const problem = post.problem_title ?? post.problem_id;
 
   return (
@@ -28,6 +29,14 @@ export function PostArticle({
             {post.title}
           </h1>
           <AuthorLine author={post.author} />
+          <Button asChild variant="outline" className="border-ink/25 bg-paper">
+            <a href="#comments">
+              <MessageSquare aria-hidden="true" />
+              {comments.length === 0
+                ? "Comments"
+                : `${comments.length} ${comments.length === 1 ? "comment" : "comments"}`}
+            </a>
+          </Button>
           {(post.tags.length > 0 || post.accepted_comment_id !== null) && (
             <div className="flex flex-wrap items-center gap-2">
               {post.tags.map((tag) => (
