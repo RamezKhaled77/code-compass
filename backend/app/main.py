@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import auth, auth_routes, competition, competition_routes, problems as store
+from . import auth, auth_routes, community, competition, competition_routes, problems as store
 from .concurrency import SEMAPHORE
 from .sandbox import SandboxError, Workspace, compile_cpp, run_binary, trace_binary
 
@@ -107,6 +107,7 @@ app.add_middleware(
 )
 app.include_router(auth_routes.router)
 app.include_router(competition_routes.router)
+app.include_router(community.router)
 
 
 @app.middleware("http")
@@ -141,6 +142,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 def _startup() -> None:
     store.init_db()
     competition.init_db()
+    community.init_db()
     auth.purge_expired_sessions()
     # Loud, unmistakable banner whenever local (non-Docker) execution is armed.
     from .sandbox import LOCAL_EXEC_ALLOW, MODE
