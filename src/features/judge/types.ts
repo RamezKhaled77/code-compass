@@ -7,6 +7,8 @@ export type TraceSession = {
   source: string;
   engine: EngineKind;
   problemTitle: string;
+  problemId?: string | null;
+  stdin?: string;
 };
 
 export interface Shortcut {

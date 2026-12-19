@@ -4,6 +4,7 @@ import {
   FilePlus2,
   GitBranch,
   Layers,
+  MessagesSquare,
   Scale,
   Swords,
   Trophy,
@@ -27,6 +28,7 @@ export const APP_NAV_GROUPS: AppNavGroup[] = [
     items: [
       { href: "/", label: "Judge", icon: Code2 },
       { href: "/problems", label: "Problems", icon: FilePlus2 },
+      { href: "/community", label: "Community", icon: MessagesSquare },
     ],
   },
   {

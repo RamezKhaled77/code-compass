@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { ComplexityPanel } from "@/features/judge/components/ComplexityPanel";
 import { EngineBadge } from "@/features/judge/components/EngineBadge";
 import { TracePlayerContainer } from "@/features/judge/components/trace-player/TracePlayerContainer";
@@ -10,12 +12,14 @@ export function TraceSection({
   source,
   problemTitle,
   onClose,
+  share,
 }: {
   trace: TraceResponse;
   engine: EngineKind;
   source: string;
   problemTitle: string;
   onClose: () => void;
+  share: ReactNode;
 }) {
   return (
     <div className="space-y-2">
@@ -29,6 +33,7 @@ export function TraceSection({
         source={source}
         problemTitle={problemTitle}
         onClose={onClose}
+        actions={share}
       />
     </div>
   );

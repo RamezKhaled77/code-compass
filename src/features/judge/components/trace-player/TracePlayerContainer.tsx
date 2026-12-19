@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { TraceControls } from "@/features/judge/components/trace-player/TraceControls";
 import { TraceEmptyState } from "@/features/judge/components/trace-player/TraceEmptyState";
@@ -19,11 +19,13 @@ export function TracePlayerContainer({
   source,
   problemTitle,
   onClose,
+  actions,
 }: {
   trace: TraceResponse;
   source: string;
   problemTitle?: string | undefined;
-  onClose: () => void;
+  onClose?: (() => void) | undefined;
+  actions?: ReactNode;
 }) {
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -69,6 +71,7 @@ export function TracePlayerContainer({
   }, [index]);
 
   useEffect(() => {
+    if (!onClose) return;
     const onKey = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
       switch (event.key) {
@@ -130,12 +133,20 @@ export function TracePlayerContainer({
   }, [total, onClose]);
 
   if (!total) {
-    return <TraceEmptyState problemTitle={problemTitle} error={trace.error} onClose={onClose} />;
+    return (
+      <TraceEmptyState
+        actions={actions}
+        problemTitle={problemTitle}
+        error={trace.error}
+        onClose={onClose}
+      />
+    );
   }
 
   return (
     <section className="panel-raised min-w-0 overflow-clip">
       <TraceHeader
+        actions={actions}
         onClose={onClose}
         subtitle={`step ${index + 1} of ${total} · ${step.function}() · line ${step.line}`}
         problemTitle={problemTitle}
@@ -160,7 +171,8 @@ export function TracePlayerContainer({
 
       {trace.truncated && (
         <div className="border-b bg-warn px-3 py-1.5 text-xs text-warn-foreground">
-          Trace truncated at {total} steps — use a smaller input for visualization.
+          Trace truncated at {total} steps
+          {onClose ? " — use a smaller input for visualization." : "."}
         </div>
       )}
 

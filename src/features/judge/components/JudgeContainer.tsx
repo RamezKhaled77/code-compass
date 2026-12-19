@@ -48,6 +48,9 @@ export function JudgeContainer() {
             running={judge.running}
             submission={judge.submission}
             submissionEngine={judge.submissionEngine}
+            submissionContext={judge.submissionContext}
+            traceProblemId={judge.traceProblemId}
+            traceStdin={judge.traceStdin}
             trace={judge.trace}
             traceEngine={judge.traceEngine}
             traceProblemTitle={judge.traceProblemTitle}

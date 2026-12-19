@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { AccountBadges } from "@/features/community";
 import { ACCOUNT_MENU_COPY } from "@/shared/components/layout/constants";
 import { Avatar, AvatarFallback } from "@/shared/components/ui/avatar";
 import { Button } from "@/shared/components/ui/button";
@@ -92,6 +93,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
             {ACCOUNT_MENU_COPY.signedInAs}
           </span>
           <span className="truncate font-display text-sm font-bold">{user.username}</span>
+          <AccountBadges key={user.id} />
         </DropdownMenuLabel>
         <DropdownMenuSeparator className="bg-ink/15" />
         <DropdownMenuItem asChild className="min-h-9 cursor-pointer">

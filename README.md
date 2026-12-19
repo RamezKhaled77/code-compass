@@ -4,6 +4,12 @@
 
 A **daily competition** turns practice into a ladder: three C++ levels gated by timed qualification quizzes, one question per level per day, points for correctness and speed, and an all-time/weekly leaderboard. It requires an account and the backend sandbox (no browser-engine fallback).
 
+## Community
+
+Open `/community` to browse public Trace Threads. Sign in to ask a question, comment, vote, report content, or accept an answer on your own thread. To share from the Workbench, use **Share to community** in the trace player or after a non-accepted verdict. The composer opens with the captured code and problem, and can attach a trace produced by the backend.
+
+Shared traces are public, user-submitted snapshots. The thread replays the stored steps without running the code. Community badges appear next to author names and in the account menu.
+
 ## Tech stack
 
 - **Frontend** (`src/`): Next.js 16.5.1 (App Router) + React 19 + TypeScript 5.8; Tailwind CSS v4 via `@tailwindcss/postcss` (`postcss.config.mjs`); shadcn/ui + Radix primitives (`components.json`, RSC mode); Monaco editor via `@monaco-editor/react`.

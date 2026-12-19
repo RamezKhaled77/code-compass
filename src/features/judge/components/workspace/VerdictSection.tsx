@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { Loader2 } from "lucide-react";
 
 import { EngineBadge } from "@/features/judge/components/EngineBadge";
@@ -10,11 +12,13 @@ export function VerdictSection({
   running,
   submission,
   submissionEngine,
+  share,
 }: {
   connected: boolean;
   running: boolean;
   submission: SubmissionResponse | null;
   submissionEngine: EngineKind;
+  share: ReactNode;
 }) {
   return (
     <div className="panel-raised space-y-3 p-3">
@@ -30,7 +34,12 @@ export function VerdictSection({
             : "Running test cases in the browser engine…"}
         </div>
       )}
-      {!running && submission && <VerdictPanelContainer data={submission} />}
+      {!running && submission && (
+        <>
+          <VerdictPanelContainer data={submission} />
+          {share}
+        </>
+      )}
       {!running && !submission && (
         <p className="text-xs text-muted-foreground">
           Hit <strong>Run</strong> to judge against every test case, or <strong>Visualize</strong>{" "}

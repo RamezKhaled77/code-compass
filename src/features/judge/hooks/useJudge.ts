@@ -31,6 +31,14 @@ export function useJudge() {
   // back to output from an older judge run.
   const [traceOutput, setTraceOutput] = useState<string | null>(null);
   const [traceEngine, setTraceEngine] = useState<EngineKind>("browser");
+  const [submissionContext, setSubmissionContext] = useState<{
+    code: string;
+    problem: Problem;
+    isPlayground: boolean;
+    stdin: string;
+  } | null>(null);
+  const [traceProblemId, setTraceProblemId] = useState<string | null>(null);
+  const [traceStdin, setTraceStdin] = useState<string>();
   const [tracedSource, setTracedSource] = useState("");
   const [traceProblemTitle, setTraceProblemTitle] = useState("");
   const [running, setRunning] = useState(false);
@@ -138,8 +146,10 @@ export function useJudge() {
       if (saved.trace?.steps?.length && typeof saved.source === "string") {
         setTrace(saved.trace as TraceResponse);
         setTracedSource(saved.source);
+        setTraceStdin(saved.stdin);
         setTraceEngine(saved.engine ?? "browser");
         setTraceProblemTitle(saved.problemTitle ?? "");
+        setTraceProblemId(saved.problemId ?? null);
         setTraceOutput(saved.trace.stdout ?? "");
       }
     } catch {
@@ -207,11 +217,12 @@ export function useJudge() {
     setSubmission(null);
     setTraceOutput(null);
     try {
+      const stdin = getVisualizationInput();
       if (isPlayground) {
         const expected = expectedOutput;
         const synthetic: Problem = {
           ...PLAYGROUND,
-          tests: [{ input: getVisualizationInput(), expected }],
+          tests: [{ input: stdin, expected }],
         };
         const { result, engine: used } = await engine.submit(code, synthetic, false);
         if (!expected.trim()) {
@@ -220,6 +231,7 @@ export function useJudge() {
           }
           if (result.verdict === "WA") result.verdict = "AC";
         }
+        setSubmissionContext({ code, problem, isPlayground, stdin });
         setSubmission(result);
         setSubmissionEngine(used);
       } else {
@@ -228,13 +240,14 @@ export function useJudge() {
         const synthetic: Problem = {
           ...problem,
           id: `custom-${problem.id}-stdin-run`,
-          tests: [{ input: getVisualizationInput(), expected: "" }],
+          tests: [{ input: stdin, expected: "" }],
         };
         const { result, engine: used } = await engine.submit(code, synthetic, connected);
         for (const resultItem of result.results) {
           if (resultItem.status === "WA") resultItem.status = "AC";
         }
         if (result.verdict === "WA") result.verdict = "AC";
+        setSubmissionContext({ code, problem, isPlayground, stdin });
         setSubmission(result);
         setSubmissionEngine(used);
       }
@@ -265,6 +278,7 @@ export function useJudge() {
       // Playground Run is always browser-side; Playground Visualize uses the backend when connected.
       const { result, engine: used } = await engine.trace(code, stdin, connected);
       if (result.verdict === "CE") {
+        setSubmissionContext(problem ? { code, problem, isPlayground, stdin } : null);
         setSubmission({
           verdict: "CE",
           compiler_output: result.compiler_output ?? "",
@@ -279,12 +293,22 @@ export function useJudge() {
         showError("Compile error", "See the verdict panel for details.");
       } else {
         const title = problem?.title ?? "";
+        const sharedProblemId = isPlayground ? null : (problem?.id ?? null);
+        setTraceProblemId(sharedProblemId);
         setTracedSource(code);
+        setTraceStdin(stdin);
         setTrace(result);
         setTraceEngine(used);
         setTraceProblemTitle(title);
         setTraceOutput(result.stdout ?? "");
-        storeTraceSession({ trace: result, source: code, engine: used, problemTitle: title });
+        storeTraceSession({
+          trace: result,
+          source: code,
+          engine: used,
+          problemTitle: title,
+          problemId: sharedProblemId,
+          stdin,
+        });
         if (result.error) showWarning("Trace warning", result.error);
       }
     } catch (error) {
@@ -300,7 +324,7 @@ export function useJudge() {
       window.clearTimeout(progressTimer);
       setTracing(false);
     }
-  }, [tracing, code, connected, problem, handleEngineFailure, getVisualizationInput]);
+  }, [tracing, code, connected, problem, isPlayground, handleEngineFailure, getVisualizationInput]);
 
   const copyCode = useCallback(async () => {
     try {
@@ -415,6 +439,9 @@ export function useJudge() {
     shortcutsOpen,
     submission,
     submissionEngine,
+    submissionContext,
+    traceProblemId,
+    traceStdin,
     trace,
     traceEngine,
     traceInput,
