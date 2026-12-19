@@ -3,7 +3,7 @@
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { communityApi } from "@/features/community/api";
 import { CommentsSection } from "@/features/community/components/detail/CommentsSection";
@@ -146,17 +146,16 @@ export function DetailContainer({ postId }: { postId: string }) {
         </div>
       )}
       {detail && (
-        <>
-          <PostArticle key={scope} detail={detail} disabled={working || refreshing} act={act} />
+        <Fragment key={scope}>
+          <PostArticle detail={detail} disabled={working || refreshing} act={act} />
           <CommentsSection
-            key={scope}
             detail={detail}
             disabled={working || refreshing}
             act={(run, success) => act(run, success, "comments")}
             postId={postId}
             feedback={currentFeedback?.target === "comments" ? feedbackMessage : null}
           />
-        </>
+        </Fragment>
       )}
     </main>
   );

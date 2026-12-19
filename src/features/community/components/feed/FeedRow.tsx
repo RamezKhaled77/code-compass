@@ -6,11 +6,11 @@ import type { FeedItem } from "@/features/community/types";
 
 export function FeedRow({ item }: { item: FeedItem }) {
   return (
-    <li className="grid min-w-0 items-center gap-x-5 gap-y-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:px-5">
+    <li className="relative isolate grid min-w-0 items-center gap-x-5 gap-y-3 px-4 py-4 transition-colors duration-200 hover:bg-accent/10 motion-reduce:transition-none sm:grid-cols-[minmax(0,1fr)_auto] sm:px-5">
       <div className="min-w-0 space-y-2">
         <Link
           href={`/community/${item.id}`}
-          className="break-words font-display text-lg font-bold leading-tight underline-offset-4 hover:underline"
+          className="break-words font-display text-lg font-bold leading-tight underline-offset-4 after:absolute after:inset-0 hover:underline"
         >
           {item.title}
         </Link>
@@ -47,7 +47,7 @@ export function FeedRow({ item }: { item: FeedItem }) {
         <Link
           href={`/community/${item.id}#comments`}
           scroll={false}
-          className="inline-flex min-h-8 min-w-9 cursor-pointer items-center justify-center gap-1 rounded-md border border-ink/20 px-2 transition-colors hover:border-accent/40 hover:bg-accent/15 focus-visible:bg-accent/15 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+          className="relative z-10 inline-flex min-h-8 min-w-9 cursor-pointer items-center justify-center gap-1 rounded-md border border-ink/20 px-2 transition-colors hover:border-accent/40 hover:bg-accent/15 focus-visible:bg-accent/15 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
         >
           <MessageSquare className="size-3.5" aria-hidden="true" />
           {item.comment_count}
