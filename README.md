@@ -85,13 +85,13 @@ Other scripts: `pnpm lint`, `pnpm format`; typecheck has no script — run `pnpm
 
 By default the frontend uses a **same-origin proxy**: the browser calls `/api/...` and `next.config.ts` rewrites `/api/:path*` to `${process.env.BACKEND_URL ?? "http://localhost:8000"}/api/:path*` on the Next server. `BACKEND_URL` is a server-side env var for the Next server (leave it unset to use `http://localhost:8000`). With the backend on port 8000, no Backend dialog setup is needed.
 
-To connect the browser **directly** to FastAPI instead, open the app, click **Backend**, paste the API base URL (e.g. `http://localhost:8000`) and _Save & test_. The override is stored in `localStorage` (`cpjudge.backend-url`) in that browser only; requests then go straight from the browser to `${base}${path}`, subject to FastAPI CORS (`CPJUDGE_ALLOW_ORIGINS`, default `*`). Clear the override to return to the same-origin proxy, which needs no CORS setup. FastAPI sends `Access-Control-Allow-Credentials: true`. For reliable cookie authentication in direct-override mode, set `CPJUDGE_ALLOW_ORIGINS` to the explicit frontend origin (comma-separate multiple origins) before starting the backend:
+To connect the browser **directly** to FastAPI instead, open the app, click **Backend**, paste the API base URL (e.g. `http://localhost:8000`) and _Save & test_. The override is stored in `localStorage` (`cpjudge.backend-url`) in that browser only; requests then go straight from the browser to `${base}${path}`, subject to FastAPI CORS (`CPJUDGE_ALLOW_ORIGINS`, default `http://localhost:3000,http://127.0.0.1:3000`). Clear the override to return to the same-origin proxy, which needs no CORS setup. FastAPI sends `Access-Control-Allow-Credentials: true`. For reliable cookie authentication in direct-override mode, set `CPJUDGE_ALLOW_ORIGINS` to the exact frontend origin (comma-separate multiple origins) before starting the backend:
 
 ```powershell
 $env:CPJUDGE_ALLOW_ORIGINS = "http://localhost:3000"
 ```
 
-With the default wildcard, a request without an existing `Cookie` header receives `Access-Control-Allow-Origin: *`, which browsers reject for credentialed requests; when a cookie is present, Starlette reflects the request origin instead. An explicit origin therefore covers the initial register/login/recovery response as well as later requests.
+`localhost` and `127.0.0.1` are different origins. The development default allows both local frontend hostnames; if your app uses another hostname or port, add its exact origin to `CPJUDGE_ALLOW_ORIGINS`. Production must set a comma-separated list of explicit frontend origins. Do not use `*` with credentialed browser requests.
 
 Engine selection lives in `src/features/judge/api.ts`: when the backend path is healthy (proxy or direct override), `engine.submit` / `engine.trace` call the API (`engine: "backend"`); otherwise they dynamically import `src/shared/lib/cpp-interpreter.ts` (`engine: "browser"`, approximate). `EngineBadge` shows which engine produced a result.
 

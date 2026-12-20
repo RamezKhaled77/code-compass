@@ -650,7 +650,7 @@ def test_init_db_migrates_old_submissions_without_losing_rows(client, monkeypatc
     }
 
 
-def test_cors_credentials_wildcard_and_explicit_origin(client, monkeypatch):
+def test_cors_credentials_use_explicit_development_origins_by_default(client, monkeypatch):
     import importlib
 
     from fastapi.testclient import TestClient
@@ -658,10 +658,10 @@ def test_cors_credentials_wildcard_and_explicit_origin(client, monkeypatch):
     import app.main as main_mod
 
     origin = "http://localhost:3000"
-    wildcard = client.get("/api/health", headers={"Origin": origin})
-    assert wildcard.status_code == 200
-    assert wildcard.headers["access-control-allow-origin"] == "*"
-    assert wildcard.headers["access-control-allow-credentials"] == "true"
+    response = client.get("/api/health", headers={"Origin": origin})
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+    assert response.headers["access-control-allow-credentials"] == "true"
 
     with_cookie = client.get(
         "/api/health",
@@ -670,6 +670,19 @@ def test_cors_credentials_wildcard_and_explicit_origin(client, monkeypatch):
     assert with_cookie.status_code == 200
     assert with_cookie.headers["access-control-allow-origin"] == origin
     assert with_cookie.headers["access-control-allow-credentials"] == "true"
+
+    preflight = client.options(
+        "/api/health",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == origin
+    assert preflight.headers["access-control-allow-credentials"] == "true"
+    assert "content-type" in preflight.headers["access-control-allow-headers"]
 
     # Build an isolated app to exercise the direct-backend configuration that
     # browsers need for credentialed requests without an existing cookie.

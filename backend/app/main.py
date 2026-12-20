@@ -102,7 +102,17 @@ class BodyLimitMiddleware:
 app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.environ.get("CPJUDGE_ALLOW_ORIGINS", "*").split(","),
+    # Credentialed browser requests cannot use a wildcard origin. Keep local
+    # development convenient while requiring deployments to configure their
+    # own explicit frontend origins.
+    allow_origins=[
+        origin.strip()
+        for origin in os.environ.get(
+            "CPJUDGE_ALLOW_ORIGINS",
+            "http://localhost:3000,http://127.0.0.1:3000",
+        ).split(",")
+        if origin.strip()
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
     allow_credentials=True,
