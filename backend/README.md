@@ -103,6 +103,9 @@ returns hidden tests. It uses a separate ASan/UBSan compile configuration,
 the same sandbox gates and concurrency semaphore, and a six-second execution
 cap (three times the standard two-second limit). Trace responses add an
 `insights` array computed from the returned steps without rerunning the code.
+Diagnosis returns HTTP 503 with `{"detail":"Debug diagnosis requires the Docker sandbox."}`
+when `CPJUDGE_SANDBOX=local`; it does not relax the local-mode virtual-memory
+limit, which can prevent AddressSanitizer from starting.
 
 Custom-problem inline tests are additionally bounded before compile/run:
 at most `CPJUDGE_MAX_CUSTOM_TESTS` (10) tests, each field under

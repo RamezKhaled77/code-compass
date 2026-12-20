@@ -32,17 +32,27 @@ def _state(step):
 def analyze_trace(steps: list[dict], source: str = "") -> list[dict]:
     """Return bounded deterministic/possible insights from existing trace data."""
     found = []
-    seen = {}
-    reads_stdin = bool(re.search(r"\b(?:cin\s*>>|getline\s*\(\s*cin|scanf\s*\()", source))
+    seen: dict[tuple, list[int]] = {}
+    source_lines = source.splitlines()
+    stdin_read = re.compile(r"\bcin\s*(?:>>|\.get\s*\(|\.read\s*\(|\.ignore\s*\()|\bgetline\s*\(\s*cin|\bscanf\s*\(|\bgetchar\s*\(")
     for pos, step in enumerate(steps):
         key = _state(step)
-        seen[key] = seen.get(key, 0) + 1
-        if seen[key] == 3 and not reads_stdin:
-            found.append({"kind": "infinite-loop", "confidence": "confirmed",
-                          "step": step.get("step", pos), "line": step.get("line"),
-                          "message": "Program state repeated without changing",
-                          "evidence": "The same line, function, locals, and array contents appeared three times. Stdin consumption is not represented in traces, so this is conservative only when the program does not read input in the loop."})
-            break
+        positions = seen.setdefault(key, [])
+        positions.append(pos)
+        if len(positions) >= 3:
+            cycle_steps = steps[positions[-2]:pos + 1]
+            cycle_reads_stdin = any(
+                isinstance(row.get("line"), int)
+                and 1 <= row["line"] <= len(source_lines)
+                and stdin_read.search(source_lines[row["line"] - 1])
+                for row in cycle_steps
+            )
+            if not cycle_reads_stdin:
+                found.append({"kind": "infinite-loop", "confidence": "confirmed",
+                              "step": step.get("step", pos), "line": step.get("line"),
+                              "message": "Program state repeated without changing",
+                              "evidence": "The same line, function, locals, and array contents appeared three times without an input read in the repeated cycle."})
+                break
 
     for pos, step in enumerate(steps):
         depth = len(step.get("stack", []))

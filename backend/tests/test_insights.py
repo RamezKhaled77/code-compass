@@ -14,7 +14,32 @@ def test_infinite_loop_requires_three_identical_states():
 
 
 def test_stdin_loop_not_misreported_as_infinite():
-    assert analyze_trace([step(i) for i in range(4)], "cin >> x;") == []
+    # The read happens inside the repeated cycle, so repeated debugger state
+    # alone cannot prove that input consumption did not change program state.
+    rows = [step(0, line=2), step(1, line=3), step(2, line=2),
+            step(3, line=3), step(4, line=2)]
+    source = "int x;\nwhile (true) {\n  cin >> x;\n}"
+    assert analyze_trace(rows, source) == []
+
+
+def test_read_then_infinite_loop_is_still_flagged():
+    rows = [step(i, line=3) for i in range(4)]
+    source = "int x;\ncin >> x;\nwhile (true) {}"
+    assert analyze_trace(rows, source)[0]["kind"] == "infinite-loop"
+
+
+def test_input_loop_with_changing_state_is_not_flagged():
+    rows = [step(i, line=2, locals=[{"name": "x", "value": str(i)}])
+            for i in range(4)]
+    source = "int x;\nwhile (cin >> x) {}"
+    assert analyze_trace(rows, source) == []
+
+
+def test_top_level_input_and_terminating_loop_is_not_flagged():
+    rows = [step(i, line=i + 3, locals=[{"name": "i", "value": str(i)}])
+            for i in range(4)]
+    source = "int n;\ncin >> n;\nfor (int i = 0; i < n; ++i) {}\nreturn 0;"
+    assert analyze_trace(rows, source) == []
 
 
 def test_runaway_recursion():

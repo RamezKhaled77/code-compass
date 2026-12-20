@@ -229,6 +229,25 @@ def test_diagnose_code_limit_422(client):
     assert r.status_code == 422
 
 
+def test_diagnose_refuses_local_mode():
+    import asyncio
+
+    import app.main as main_mod
+    import app.sandbox as sandbox
+    from fastapi import HTTPException
+    from app.main import DiagnoseIn
+
+    previous_mode = sandbox.MODE
+    sandbox.MODE = "local"
+    try:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(main_mod.api_diagnose(DiagnoseIn(code="int main(){}")))
+        assert exc.value.status_code == 503
+        assert exc.value.detail == "Debug diagnosis requires the Docker sandbox."
+    finally:
+        sandbox.MODE = previous_mode
+
+
 def test_trace_includes_additive_insights(client, monkeypatch):
     import app.main as main_mod
 

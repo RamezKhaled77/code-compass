@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import auth, auth_routes, problems as store
+from . import auth, auth_routes, problems as store, sandbox
 from .sandbox import (SandboxError, Workspace, compile_cpp, run_binary, trace_binary,
                       compile_diagnostic_cpp, run_diagnostic_binary)
 from .insights import analyze_trace, parse_sanitizer
@@ -354,6 +354,8 @@ async def api_trace(payload: TraceIn):
 @app.post("/api/diagnose")
 async def api_diagnose(payload: DiagnoseIn):
     """Run one caller-supplied visible/custom input with diagnostic flags."""
+    if sandbox.MODE == "local":
+        raise HTTPException(503, "Debug diagnosis requires the Docker sandbox.")
     async with _semaphore:
         with Workspace(payload.code) as ws:
             try:
