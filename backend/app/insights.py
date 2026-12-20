@@ -151,3 +151,19 @@ def parse_sanitizer(stderr: str) -> dict | None:
     if kind == "unknown":
         out = {"kind": kind, "line": line, "message": title, "explanation": "", "excerpt": excerpt}
     return out if match or raw.strip() else None
+
+
+def diagnostic_finding(stderr: str, exit_code: int | None, timed_out: bool) -> dict | None:
+    """Choose a finding only from sanitizer evidence or a proven SIGSEGV."""
+    if timed_out:
+        return None
+    finding = parse_sanitizer(stderr)
+    if finding is not None:
+        return finding
+    # subprocess uses a negative return code only when the child was terminated
+    # by a signal. A positive status such as 139 could also be an explicit exit.
+    if exit_code == -11:  # SIGSEGV
+        title, explanation = FINDING_COPY["segmentation-fault"]
+        return {"kind": "segmentation-fault", "line": None, "message": title,
+                "explanation": explanation, "excerpt": ""}
+    return None

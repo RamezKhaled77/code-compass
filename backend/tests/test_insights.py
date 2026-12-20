@@ -1,4 +1,4 @@
-from app.insights import analyze_trace, parse_sanitizer
+from app.insights import analyze_trace, diagnostic_finding, parse_sanitizer
 
 
 def step(n=0, line=3, function="main", locals=None, arrays=None, stack=None, accesses=None):
@@ -77,3 +77,26 @@ def test_unknown_sanitizer_text_does_not_get_invented_explanation():
     finding = parse_sanitizer("AddressSanitizer: unusual diagnostic category")
     assert finding["kind"] == "unknown"
     assert finding["explanation"] == ""
+
+
+def test_timed_out_run_never_has_finding():
+    assert diagnostic_finding("", 124, True) is None
+
+
+def test_clean_exit_has_no_finding():
+    assert diagnostic_finding("", 0, False) is None
+
+
+def test_nonzero_exit_without_stderr_has_no_finding():
+    assert diagnostic_finding("", 1, False) is None
+
+
+def test_unclassified_sanitizer_stderr_returns_unknown():
+    finding = diagnostic_finding("AddressSanitizer: unusual diagnostic category", 1, False)
+    assert finding["kind"] == "unknown"
+    assert finding["excerpt"] == "AddressSanitizer: unusual diagnostic category"
+
+
+def test_only_a_proven_sigsegv_signal_gets_fallback_finding():
+    assert diagnostic_finding("", -11, False)["kind"] == "segmentation-fault"
+    assert diagnostic_finding("", 139, False) is None

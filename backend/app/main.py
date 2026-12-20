@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from . import auth, auth_routes, problems as store, sandbox
 from .sandbox import (SandboxError, Workspace, compile_cpp, run_binary, trace_binary,
                       compile_diagnostic_cpp, run_diagnostic_binary)
-from .insights import analyze_trace, parse_sanitizer
+from .insights import analyze_trace, diagnostic_finding
 
 logger = logging.getLogger("cpjudge")
 
@@ -374,4 +374,4 @@ async def api_diagnose(payload: DiagnoseIn):
             return {"compiled": True, "compiler_output": compiler_output,
                     "ran": True, "timed_out": run.timed_out,
                     "exit_code": run.exit_code,
-                    "finding": parse_sanitizer(run.stderr) if run.stderr else None}
+                    "finding": diagnostic_finding(run.stderr, run.exit_code, run.timed_out)}
