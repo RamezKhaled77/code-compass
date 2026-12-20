@@ -463,7 +463,7 @@ async def _run_tests(code: str, question, tests: list[dict]) -> tuple[str, str, 
                 status = "TLE"
             elif run.exit_code != 0:
                 status = "RE"
-            elif _normalize(run.stdout) == _normalize(test["expected"]):
+            elif not run.output_truncated and _normalize(run.stdout) == _normalize(test["expected"]):
                 status = "AC"
             else:
                 status = "WA"

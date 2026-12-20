@@ -267,3 +267,22 @@ def test_trace_decodes_large_valid_json_without_clipping(monkeypatch):
 
     result = _trace_result(monkeypatch, stdout=raw)
     assert result == payload
+
+
+def test_truncated_matching_prefix_is_not_accepted(client, monkeypatch):
+    _patch_pipeline(monkeypatch, run_result=RunResult(0, "1", "", False, True))
+    response = client.post(
+        "/api/submissions",
+        json=helpers.custom_body(helpers.SUM_TWO, [{"input": "1", "expected": "1"}]),
+    )
+    assert response.status_code == 200
+    assert response.json()["verdict"] == "WA"
+    assert response.json()["results"][0]["output_truncated"] is True
+
+
+def test_trace_output_limit_returns_structured_error(monkeypatch):
+    import app.sandbox as sandbox
+    monkeypatch.setattr(sandbox, "MAX_TRACE_OUTPUT_BYTES", 128)
+    result = _trace_result(monkeypatch, stdout=b"x" * 129)
+    assert result == {"steps": [], "truncated": True, "stdout": "",
+                      "error": "Trace exceeded the output limit."}

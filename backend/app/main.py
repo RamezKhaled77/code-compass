@@ -315,7 +315,7 @@ async def _judge(payload: SubmissionIn, user_id: int | None = None) -> dict:
                 status = "TLE"
             elif run.exit_code != 0:
                 status = "RE"
-            elif normalize(run.stdout) == normalize(test["expected"]):
+            elif not run.output_truncated and normalize(run.stdout) == normalize(test["expected"]):
                 status = "AC"
             else:
                 status = "WA"

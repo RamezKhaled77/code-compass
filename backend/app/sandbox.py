@@ -16,6 +16,8 @@ from dataclasses import dataclass
 IMAGE = os.environ.get("CPJUDGE_IMAGE", "cpjudge-runner")
 COMPILE_TIMEOUT = int(os.environ.get("CPJUDGE_COMPILE_TIMEOUT", "30"))
 MAX_OUTPUT_BYTES = 256 * 1024
+MAX_TRACE_OUTPUT_BYTES = 16 * 1024 * 1024
+MAX_WORK_FILE_BYTES = 64 * 1024 * 1024
 
 # "docker" (default, production) or "local". Local mode runs g++/gdb directly on
 # the host with rlimits instead of a container; it exists only for environments
@@ -122,15 +124,72 @@ class RunResult:
     output_truncated: bool
 
 
+def _bounded_run(args: list[str], timeout: float, stdin_data: str | None = None,
+                 stdout_limit: int = MAX_OUTPUT_BYTES) -> subprocess.CompletedProcess:
+    """Drain both pipes concurrently, retaining at most limit+1 bytes each.
+
+    The extra byte preserves the existing truncation signal. The Docker CLI
+    still drains output until the command finishes or its timeout expires;
+    a noisy submission cannot allocate unbounded memory in the API process.
+    """
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+    captured = [bytearray(), bytearray()]
+    errors = []
+
+    def drain(pipe, target, limit):
+        try:
+            while True:
+                chunk = pipe.read1(64 * 1024)
+                if not chunk:
+                    break
+                remaining = limit + 1 - len(target)
+                if remaining > 0:
+                    target.extend(chunk[:remaining])
+        except OSError as exc:
+            errors.append(exc)
+        finally:
+            pipe.close()
+
+    def feed():
+        try:
+            if stdin_data is not None:
+                proc.stdin.write(stdin_data.encode())
+        except BrokenPipeError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+
+    workers = [
+        threading.Thread(target=drain, args=(proc.stdout, captured[0], stdout_limit), daemon=True),
+        threading.Thread(target=drain, args=(proc.stderr, captured[1], MAX_OUTPUT_BYTES), daemon=True),
+        threading.Thread(target=feed, daemon=True),
+    ]
+    for worker in workers:
+        worker.start()
+    try:
+        proc.wait(timeout=timeout)
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        raise
+    finally:
+        for worker in workers:
+            worker.join()
+    if errors:
+        raise errors[0]
+    return subprocess.CompletedProcess(args, proc.returncode, bytes(captured[0]), bytes(captured[1]))
+
+
 def _docker(args: list[str], timeout: float,
             stdin_data: str | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["docker", *args],
-        input=(stdin_data or "").encode(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=timeout,
-    )
+    # Traces contain structured JSON, which needs a separate, larger bound.
+    limit = MAX_TRACE_OUTPUT_BYTES if "/opt/trace_runner.py" in args else MAX_OUTPUT_BYTES
+    return _bounded_run(["docker", *args], timeout, stdin_data, limit)
 
 
 def _clip(raw: bytes) -> tuple[str, bool]:
@@ -180,6 +239,8 @@ class Workspace:
                     "--memory-swap", self._memory,
                     "--cpus", "1",
                     "--pids-limit", "128",
+                    "--ulimit", f"fsize={MAX_WORK_FILE_BYTES}:{MAX_WORK_FILE_BYTES}",
+                    "--log-driver", "none",
                     "--cap-drop", "ALL",
                     "--security-opt", "no-new-privileges",
                     "--read-only",
@@ -514,8 +575,9 @@ def trace_binary(ws: Workspace, stdin_data: str, max_steps: int,
         return {"steps": [], "truncated": True, "stdout": "",
                 "error": "Tracing timed out."}
 
-    # The subprocess output is already buffered; clipping valid JSON here can
-    # discard the end of a large trace and make it look malformed.
+    if len(proc.stdout) > MAX_TRACE_OUTPUT_BYTES:
+        return {"steps": [], "truncated": True, "stdout": "",
+                "error": "Trace exceeded the output limit."}
     raw = proc.stdout.decode("utf-8", "replace")
     err, _ = _clip(proc.stderr)
     if not raw.strip():
