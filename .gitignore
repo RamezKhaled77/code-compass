@@ -52,3 +52,9 @@ deploying.txt
 # SQLite WAL sidecars
 backend/cpjudge.db-wal
 backend/cpjudge.db-shm
+
+# Generated Python bytecode and local runtime state
+__pycache__/
+*.pyc
+backend/*.db
+next-env.d.ts
