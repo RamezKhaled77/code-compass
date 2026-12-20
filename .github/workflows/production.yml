@@ -1,4 +1,4 @@
-name: CI / CD
+name: Production CI/CD
 
 on:
   pull_request:
@@ -12,6 +12,10 @@ permissions:
 
 env:
   NEXT_TELEMETRY_DISABLED: '1'
+
+concurrency:
+  group: code-compass-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   frontend:
@@ -76,13 +80,17 @@ jobs:
   production:
     name: Deploy production
     needs: [frontend, backend]
-    if: github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && vars.PRODUCTION_DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     environment: production
-    concurrency:
-      group: code-compass-production
-      cancel-in-progress: false
+    env:
+      VERCEL_ORG_ID: team_YQwM1LlmCQ0N4hywBnX8jRXb
+      VERCEL_PROJECT_ID: prj_AOMB0EVKmdOMkuAFScmDhwYok8QX
+      VERCEL_CLI_VERSION: '62.0.0'
+      VPS_HOST: '46.105.38.83'
+      VPS_PORT: '22908'
+      VPS_USER: cpdeploy
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -93,74 +101,57 @@ jobs:
       - name: Reject superseded commits
         env:
           GH_TOKEN: ${{ github.token }}
-        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" = "$GITHUB_SHA"
-      - name: Validate release configuration
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Validate release credentials
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-          VERCEL_CLI_VERSION: ${{ vars.VERCEL_CLI_VERSION }}
-          VPS_HOST: ${{ vars.VPS_HOST }}
-          VPS_PORT: ${{ vars.VPS_PORT }}
-          VPS_USER: ${{ vars.VPS_DEPLOY_USER }}
-          VPS_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_CLI_VERSION VPS_HOST VPS_PORT VPS_USER VPS_KEY VPS_KNOWN_HOSTS; do
-            if [[ -z "${!name}" ]]; then echo "Missing configuration: $name" >&2; exit 1; fi
-          done
-          [[ "$VERCEL_CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$VPS_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$VPS_PORT" =~ ^[0-9]+$ && "$VPS_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$VPS_USER" != root ]]
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test -n "$VERCEL_TOKEN" || { echo 'Missing VERCEL_TOKEN'; exit 1; }
+          test -n "$VPS_DEPLOY_KEY" || { echo 'Missing VPS_DEPLOY_KEY'; exit 1; }
       - name: Install pinned Vercel CLI
-        env:
-          VERCEL_CLI_VERSION: ${{ vars.VERCEL_CLI_VERSION }}
         run: npm install --global "vercel@$VERCEL_CLI_VERSION"
-      - name: Stage frontend (do not switch public domain)
+      - name: Stage frontend without switching public domain
         id: stage
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
         run: |
           set -euo pipefail
-          url=$(vercel deploy --prod --skip-domain --yes --token "$VERCEL_TOKEN")
+          url=$(vercel deploy --prod --skip-domain --yes)
           [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app/?$ ]]
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          vercel curl / --deployment "$url" --yes --token "$VERCEL_TOKEN" -- --fail --max-time 30 >/dev/null
-      - name: Recheck current dev revision before backend deployment
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+          vercel curl / --deployment "$url" --yes -- --fail --max-time 30 >/dev/null
+          vercel curl /api/health --deployment "$url" --yes -- --fail --max-time 30 | jq -e '.ok == true'
+      - name: Recheck dev before backend release
         env:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" = "$GITHUB_SHA"
-      - name: Deploy tested SHA on VPS
+      - name: Deploy tested backend commit
         env:
-          VPS_HOST: ${{ vars.VPS_HOST }}
-          VPS_PORT: ${{ vars.VPS_PORT }}
-          VPS_USER: ${{ vars.VPS_DEPLOY_USER }}
-          VPS_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
         run: |
           set -euo pipefail
           umask 077
           sshdir=$(mktemp -d)
           trap 'rm -rf "$sshdir"' EXIT
-          printf '%s\n' "$VPS_KEY" > "$sshdir/key"
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$sshdir/known_hosts"
-          ssh -i "$sshdir/key" -p "$VPS_PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+          printf '%s\n' "$VPS_DEPLOY_KEY" > "$sshdir/key"
+          printf '%s\n' '[46.105.38.83]:22908 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAz4/OdonRFiCArDUODfESRkmrymzgQ/SGR/9DDaxamN' > "$sshdir/known_hosts"
+          ssh -T -i "$sshdir/key" -p "$VPS_PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$sshdir/known_hosts" \
             -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "deploy $GITHUB_SHA"
-          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 https://api.the-originals.xyz/api/health >/dev/null
-      - name: Promote staged frontend
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 https://api.the-originals.xyz/api/health | jq -e '.ok == true'
+      - name: Promote tested frontend
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
           DEPLOYMENT_URL: ${{ steps.stage.outputs.url }}
-        run: vercel promote "$DEPLOYMENT_URL" --yes --token "$VERCEL_TOKEN"
-      - name: Verify production endpoints
+        run: vercel promote "$DEPLOYMENT_URL" --yes
+      - name: Verify public endpoints
         run: |
           set -euo pipefail
-          for url in https://the-originals.xyz https://the-originals.xyz/api/health https://api.the-originals.xyz/api/health; do
-            curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 "$url" >/dev/null
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 https://the-originals.xyz/ >/dev/null
+          for url in https://the-originals.xyz/api/health https://api.the-originals.xyz/api/health; do
+            curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 "$url" | jq -e '.ok == true'
           done
