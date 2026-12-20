@@ -10,6 +10,7 @@ export default function MonacoEditor({
   onChange,
   height = "100%",
   theme = "light",
+  onEditorMount,
 }: MonacoEditorProps) {
   return (
     <Editor
@@ -17,6 +18,7 @@ export default function MonacoEditor({
       defaultLanguage="cpp"
       theme={theme === "dark" ? "vs-dark" : "vs"}
       value={value}
+      {...(onEditorMount ? { onMount: onEditorMount } : {})}
       onChange={(nextValue) => onChange(nextValue ?? "")}
       options={MONACO_OPTIONS}
     />

@@ -182,6 +182,82 @@ def test_sandbox_unavailable_returns_503_on_trace(client, monkeypatch):
     assert r.status_code == 503
 
 
+def test_sandbox_unavailable_returns_503_on_diagnose(client, monkeypatch):
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "_docker", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("docker")))
+    r = client.post("/api/diagnose", json={"code": "int main(){}"})
+    assert r.status_code == 503
+
+
+def test_diagnose_compile_failure_shape(client, monkeypatch):
+    import app.main as main_mod
+
+    monkeypatch.setattr(main_mod, "compile_diagnostic_cpp", lambda ws: (False, "bad source"))
+    r = client.post("/api/diagnose", json={"code": "int main(){}"})
+    assert r.status_code == 200
+    assert r.json() == {"compiled": False, "compiler_output": "bad source",
+                        "ran": False, "timed_out": False, "exit_code": None,
+                        "finding": None}
+
+
+def test_diagnose_timeout_shape(client, monkeypatch):
+    from app.sandbox import RunResult
+    import app.main as main_mod
+
+    monkeypatch.setattr(main_mod, "compile_diagnostic_cpp", lambda ws: (True, ""))
+    monkeypatch.setattr(main_mod, "run_diagnostic_binary",
+                        lambda *a, **k: RunResult(-1, "", "", True, False))
+    r = client.post("/api/diagnose", json={"code": "int main(){}"})
+    assert r.json()["timed_out"] is True
+    assert r.json()["finding"] is None
+
+
+def test_diagnose_parses_stderr_only(client, monkeypatch):
+    from app.sandbox import RunResult
+    import app.main as main_mod
+
+    monkeypatch.setattr(main_mod, "compile_diagnostic_cpp", lambda ws: (True, ""))
+    monkeypatch.setattr(main_mod, "run_diagnostic_binary",
+                        lambda *a, **k: RunResult(0, "AddressSanitizer: heap-buffer-overflow", "", False, False))
+    r = client.post("/api/diagnose", json={"code": "int main(){}"})
+    assert r.json()["finding"] is None
+
+
+def test_diagnose_code_limit_422(client):
+    r = client.post("/api/diagnose", json={"code": "x" * 100_001})
+    assert r.status_code == 422
+
+
+def test_diagnose_refuses_local_mode():
+    import asyncio
+
+    import app.main as main_mod
+    import app.sandbox as sandbox
+    from fastapi import HTTPException
+    from app.main import DiagnoseIn
+
+    previous_mode = sandbox.MODE
+    sandbox.MODE = "local"
+    try:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(main_mod.api_diagnose(DiagnoseIn(code="int main(){}")))
+        assert exc.value.status_code == 503
+        assert exc.value.detail == "Debug diagnosis requires the Docker sandbox."
+    finally:
+        sandbox.MODE = previous_mode
+
+
+def test_trace_includes_additive_insights(client, monkeypatch):
+    import app.main as main_mod
+
+    monkeypatch.setattr(main_mod, "compile_cpp", lambda ws: (True, ""))
+    monkeypatch.setattr(main_mod, "trace_binary", lambda *a, **k: {"steps": [], "truncated": False, "stdout": ""})
+    r = client.post("/api/trace", json={"code": "int main(){}"})
+    assert r.status_code == 200
+    assert r.json()["insights"] == []
+
+
 def test_unhandled_error_returns_structured_500(client, monkeypatch):
     import app.main as main_mod
 
@@ -207,6 +283,7 @@ def test_trace_compile_failure_is_200_ce(client, monkeypatch):
     body = r.json()
     assert body["verdict"] == "CE"
     assert body["steps"] == []
+    assert body["insights"] == []
 
 
 def test_local_mode_refuses_without_explicit_opt_in(client, monkeypatch):

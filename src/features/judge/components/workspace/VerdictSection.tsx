@@ -13,12 +13,18 @@ export function VerdictSection({
   submission,
   submissionEngine,
   share,
+  code,
+  customInput,
+  onRevealLine,
 }: {
   connected: boolean;
   running: boolean;
   submission: SubmissionResponse | null;
   submissionEngine: EngineKind;
   share: ReactNode;
+  code: string;
+  customInput: string;
+  onRevealLine: (line: number) => void;
 }) {
   return (
     <div className="panel-raised space-y-3 p-3">
@@ -36,7 +42,13 @@ export function VerdictSection({
       )}
       {!running && submission && (
         <>
-          <VerdictPanelContainer data={submission} />
+          <VerdictPanelContainer
+            data={submission}
+            code={code}
+            customInput={customInput}
+            engine={submissionEngine}
+            onRevealLine={onRevealLine}
+          />
           {share}
         </>
       )}

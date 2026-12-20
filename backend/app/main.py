@@ -15,9 +15,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import auth, auth_routes, community, competition, competition_routes, problems as store
+from . import auth, auth_routes, community, competition, competition_routes, problems as store, sandbox
 from .concurrency import SEMAPHORE
-from .sandbox import SandboxError, Workspace, compile_cpp, run_binary, trace_binary
+from .sandbox import (SandboxError, Workspace, compile_cpp, run_binary, trace_binary,
+                      compile_diagnostic_cpp, run_diagnostic_binary)
+from .insights import analyze_trace, diagnostic_finding
 
 logger = logging.getLogger("cpjudge")
 
@@ -177,6 +179,11 @@ class TraceIn(BaseModel):
     max_steps: int = MAX_TRACE_STEPS
 
 
+class DiagnoseIn(BaseModel):
+    code: str = Field(max_length=MAX_CODE_BYTES)
+    input: str = ""
+
+
 def normalize(text: str) -> str:
     """Trim trailing whitespace per line, drop trailing blank lines."""
     lines = [ln.rstrip() for ln in text.replace("\r\n", "\n").split("\n")]
@@ -331,7 +338,8 @@ async def api_trace(payload: TraceIn):
                 raise HTTPException(503, str(exc)) from exc
             if not ok:
                 return {"verdict": "CE", "compiler_output": compiler_output,
-                        "steps": [], "truncated": False, "stdout": ""}
+                        "steps": [], "truncated": False, "stdout": "",
+                        "insights": []}
 
             steps = max(1, min(payload.max_steps, MAX_TRACE_STEPS))
             try:
@@ -341,6 +349,33 @@ async def api_trace(payload: TraceIn):
             trace.setdefault("steps", [])
             trace.setdefault("truncated", False)
             trace.setdefault("stdout", "")
+            trace["insights"] = analyze_trace(trace["steps"], payload.code)
             trace["compiler_output"] = compiler_output
             trace["source"] = payload.code
             return trace
+
+
+@app.post("/api/diagnose")
+async def api_diagnose(payload: DiagnoseIn):
+    """Run one caller-supplied visible/custom input with diagnostic flags."""
+    if sandbox.MODE == "local":
+        raise HTTPException(503, "Debug diagnosis requires the Docker sandbox.")
+    async with _semaphore:
+        with Workspace(payload.code) as ws:
+            try:
+                compiled, compiler_output = await asyncio.to_thread(compile_diagnostic_cpp, ws)
+                if not compiled:
+                    return {"compiled": False, "compiler_output": compiler_output,
+                            "ran": False, "timed_out": False, "exit_code": None,
+                            "finding": None}
+                # Normal judge limit is 2 seconds; sanitizer overhead is allowed
+                # up to 3x, bounded at 10 seconds.
+                timeout = min(10, max(1, 3 * 2))
+                run = await asyncio.to_thread(run_diagnostic_binary, ws,
+                                              payload.input, timeout, 256)
+            except SandboxError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            return {"compiled": True, "compiler_output": compiler_output,
+                    "ran": True, "timed_out": run.timed_out,
+                    "exit_code": run.exit_code,
+                    "finding": diagnostic_finding(run.stderr, run.exit_code, run.timed_out)}

@@ -76,6 +76,33 @@ export interface TraceStep {
   array_accesses?: TraceArrayAccess[];
 }
 
+export interface TraceInsight {
+  kind: string;
+  confidence: "confirmed" | "possible";
+  step: number;
+  line: number | null;
+  message: string;
+  evidence: string;
+}
+
+export interface DiagnosticFinding {
+  kind: string;
+  line: number | null;
+  message: string;
+  explanation: string;
+  detail?: Record<string, number | string>;
+  excerpt: string;
+}
+
+export interface DiagnoseResponse {
+  compiled: boolean;
+  compiler_output: string;
+  ran: boolean;
+  timed_out: boolean;
+  exit_code: number | null;
+  finding: DiagnosticFinding | null;
+}
+
 export interface TraceResponse {
   complexity?: ComplexityEstimate;
   steps: TraceStep[];
@@ -85,6 +112,7 @@ export interface TraceResponse {
   verdict?: Verdict;
   compiler_output?: string;
   source?: string;
+  insights?: TraceInsight[];
 }
 
 export const VERDICT_LABEL: Record<Verdict, string> = {

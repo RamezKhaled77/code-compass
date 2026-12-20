@@ -391,6 +391,55 @@ def compile_cpp(ws: Workspace) -> tuple[bool, str]:
     return ok, stderr
 
 
+def compile_diagnostic_cpp(ws: Workspace) -> tuple[bool, str]:
+    """Compile with opt-in diagnostic instrumentation; judge flags stay unchanged."""
+    _ensure_local_allowed()
+    flags = ["-std=c++17", "-g", "-O1", "-fno-omit-frame-pointer",
+             "-fno-pie", "-no-pie",
+             "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
+             "-D_GLIBCXX_ASSERTIONS"]
+    try:
+        if MODE == "local":
+            proc = _local(ws.dir, ["g++", *flags, "main.cpp", "-o", "prog"],
+                          memory_mb=2048, timeout=COMPILE_TIMEOUT)
+        else:
+            proc = ws.execute(["timeout", str(COMPILE_TIMEOUT), "g++", *flags,
+                               "main.cpp", "-o", "prog"], timeout=COMPILE_TIMEOUT + 10)
+    except subprocess.TimeoutExpired:
+        return False, "Compilation timed out."
+    except FileNotFoundError as exc:
+        raise SandboxError("Compiler sandbox is not available on this host") from exc
+    stderr, _ = _clip(proc.stderr)
+    return proc.returncode == 0, stderr
+
+
+def run_diagnostic_binary(ws: Workspace, stdin_data: str, timeout_s: float,
+                          memory_mb: int = 256) -> RunResult:
+    """Run the instrumented binary with leak checks disabled."""
+    _ensure_local_allowed()
+    env = ["env", "ASAN_OPTIONS=detect_leaks=0"]
+    try:
+        if MODE == "local":
+            proc = _local(ws.dir, [*env, "./prog"], memory_mb=memory_mb,
+                          timeout=timeout_s, stdin_data=stdin_data)
+        else:
+            try:
+                ws.set_memory(memory_mb)
+                proc = ws.execute([*env, "timeout", "-s", "KILL", str(timeout_s), "./prog"],
+                                  timeout=max(1, int(timeout_s) + 1) + 10,
+                                  stdin_data=stdin_data)
+            finally:
+                ws._needs_reap = True
+    except subprocess.TimeoutExpired:
+        return RunResult(-1, "", "", True, False)
+    except FileNotFoundError as exc:
+        raise SandboxError("Sandboxed execution is unavailable: Docker is required") from exc
+    stdout, trunc = _clip(proc.stdout)
+    stderr, _ = _clip(proc.stderr)
+    return RunResult(proc.returncode, stdout, stderr,
+                     proc.returncode in (124, 137), trunc)
+
+
 def run_binary(ws: Workspace, stdin_data: str, time_limit_s: float,
                memory_mb: int) -> RunResult:
     hard = max(1, int(time_limit_s) + 1)

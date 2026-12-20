@@ -1,5 +1,8 @@
 "use client";
 
+import type { OnMount } from "@monaco-editor/react";
+import { useRef } from "react";
+
 import { BrowserEngineNotice } from "@/features/judge/components/BrowserEngineNotice";
 import { JudgeHeader } from "@/features/judge/components/JudgeHeader";
 import { JudgeIntro } from "@/features/judge/components/JudgeIntro";
@@ -11,6 +14,17 @@ import { useJudge } from "@/features/judge/hooks/useJudge";
 // Composes the judge header, problem sidebar, editor workspace, and trace/verdict sections.
 export function JudgeContainer() {
   const judge = useJudge();
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const onEditorMount: OnMount = (editor) => {
+    editorRef.current = editor;
+  };
+  const revealLine = (line: number) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.revealLineInCenter(line);
+    editor.setPosition({ lineNumber: line, column: 1 });
+    editor.focus();
+  };
 
   return (
     <main className="min-h-screen bg-background">
@@ -56,12 +70,15 @@ export function JudgeContainer() {
             traceProblemTitle={judge.traceProblemTitle}
             tracedSource={judge.tracedSource}
             tracing={judge.tracing}
+            customInput={judge.traceInput}
             onCloseTrace={judge.closeTrace}
             onCodeChange={judge.updateCode}
             onCopy={judge.copyCode}
             onReset={judge.resetCode}
             onRun={judge.run}
             onVisualize={judge.visualize}
+            onRevealLine={revealLine}
+            onEditorMount={onEditorMount}
           />
         </div>
       </div>
