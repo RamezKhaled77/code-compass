@@ -26,7 +26,8 @@ FINDING_COPY = {
 def _state(step):
     return (step.get("line"), step.get("function"),
             repr(sorted(step.get("locals", []), key=lambda x: x.get("name", ""))),
-            repr(sorted(step.get("arrays", []), key=lambda x: x.get("name", ""))))
+            repr(sorted(step.get("arrays", []), key=lambda x: x.get("name", ""))),
+            repr(step.get("stack", [])))
 
 
 def analyze_trace(steps: list[dict], source: str = "") -> list[dict]:

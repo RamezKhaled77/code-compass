@@ -6,9 +6,12 @@ export const DEBUG_INSIGHTS_COPY = {
   diagnosing: "Running a sanitizer check on this input…",
   diagnosisUnavailable: "The diagnosis request could not be completed.",
   diagnosisCompileFailed: "The diagnostic build could not compile this code.",
-  diagnosisTimedOut: "The diagnostic run timed out. No finding was returned.",
+  diagnosisTimedOut: "The diagnostic run exceeded its time limit. No finding was returned.",
+  diagnosisUnknownFailure:
+    "The program ended with an error, but the cause could not be identified.",
   diagnosisNotRun: "The diagnostic program did not run, so no finding is available.",
-  noSanitizerFinding: "No memory or undefined-behavior errors detected on this input.",
+  noSanitizerFinding:
+    "The program exited with status 0. No sanitizer error was detected on this input.",
   cleanDoesNotProveCorrect:
     "This does not mean the code is correct; it only means no sanitizer error was detected on this input.",
   sourceLine: (line: number) => `Line ${line} in the editor`,

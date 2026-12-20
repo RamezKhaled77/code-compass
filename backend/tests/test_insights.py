@@ -13,6 +13,16 @@ def test_infinite_loop_requires_three_identical_states():
     assert analyze_trace(rows)[0]["kind"] == "infinite-loop"
 
 
+def test_recursive_stack_growth_is_not_misreported_as_infinite_loop():
+    rows = [
+        step(i, line=1, function="descend",
+             stack=[{"function": "descend", "line": 1}] * (i + 1))
+        for i in range(202)
+    ]
+    insights = analyze_trace(rows)
+    assert [item["kind"] for item in insights] == ["runaway-recursion"]
+
+
 def test_stdin_loop_not_misreported_as_infinite():
     # The read happens inside the repeated cycle, so repeated debugger state
     # alone cannot prove that input consumption did not change program state.

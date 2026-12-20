@@ -72,12 +72,23 @@ export function FailureExplanation({
       {response?.compiled && !response.ran && !response.timed_out && (
         <p className="text-xs text-muted-foreground">{copy.diagnosisNotRun}</p>
       )}
-      {response?.compiled && response.ran && !response.timed_out && !response.finding && (
-        <div className="space-y-1 text-xs">
-          <p className="font-semibold">{copy.noSanitizerFinding}</p>
-          <p className="text-muted-foreground">{copy.cleanDoesNotProveCorrect}</p>
-        </div>
-      )}
+      {response?.compiled &&
+        response.ran &&
+        !response.timed_out &&
+        !response.finding &&
+        response.exit_code === 0 && (
+          <div className="space-y-1 text-xs">
+            <p className="font-semibold">{copy.noSanitizerFinding}</p>
+            <p className="text-muted-foreground">{copy.cleanDoesNotProveCorrect}</p>
+          </div>
+        )}
+      {response?.compiled &&
+        response.ran &&
+        !response.timed_out &&
+        !response.finding &&
+        response.exit_code !== 0 && (
+          <p className="text-xs text-muted-foreground">{copy.diagnosisUnknownFailure}</p>
+        )}
       {response?.finding && (
         <div className="space-y-2 border-t pt-2">
           <h3 className="text-sm font-bold">{response.finding.message}</h3>
