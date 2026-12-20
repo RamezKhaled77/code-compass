@@ -22,7 +22,7 @@ function loadTheme(): EditorTheme {
 }
 
 // Composes the dynamically loaded Monaco editor with its persistent theme control.
-export function CodeEditorContainer({ value, onChange }: CodeEditorProps) {
+export function CodeEditorContainer({ value, onChange, onEditorMount }: CodeEditorProps) {
   const [theme, setTheme] = useState<EditorTheme>("light");
 
   useEffect(() => {
@@ -42,7 +42,12 @@ export function CodeEditorContainer({ value, onChange }: CodeEditorProps) {
   return (
     <div className="relative h-full overflow-hidden">
       <EditorThemeToggle theme={theme} onToggle={toggleTheme} />
-      <MonacoEditor value={value} onChange={onChange} theme={theme} />
+      <MonacoEditor
+        value={value}
+        onChange={onChange}
+        theme={theme}
+        {...(onEditorMount ? { onEditorMount } : {})}
+      />
     </div>
   );
 }

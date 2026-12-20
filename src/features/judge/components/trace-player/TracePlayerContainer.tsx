@@ -10,6 +10,8 @@ import { TraceSource } from "@/features/judge/components/trace-player/TraceSourc
 import { TraceStatePanels } from "@/features/judge/components/trace-player/TraceStatePanels";
 import { TRACE_SPEEDS } from "@/features/judge/components/trace-player/constants";
 import type { TracePlayerTab } from "@/features/judge/components/trace-player/types";
+import { DEBUG_INSIGHTS_COPY as copy } from "@/features/judge/insights-copy";
+import type { EngineKind } from "@/features/judge/types";
 import { isTypingTarget } from "@/features/judge/shortcuts";
 import type { TraceResponse } from "@/shared/types/cp";
 
@@ -19,11 +21,13 @@ export function TracePlayerContainer({
   source,
   problemTitle,
   onClose,
+  engine,
 }: {
   trace: TraceResponse;
   source: string;
   problemTitle?: string | undefined;
   onClose: () => void;
+  engine: EngineKind;
 }) {
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -161,6 +165,42 @@ export function TracePlayerContainer({
       {trace.truncated && (
         <div className="border-b bg-warn px-3 py-1.5 text-xs text-warn-foreground">
           Trace truncated at {total} steps — use a smaller input for visualization.
+        </div>
+      )}
+
+      {engine === "browser" && (
+        <div
+          className="border-b bg-muted/50 px-3 py-2 text-xs text-muted-foreground"
+          title={copy.backendRequired}
+        >
+          {copy.traceInsightsUnavailable}
+        </div>
+      )}
+      {engine === "backend" && trace.insights && trace.insights.length > 0 && (
+        <div className="space-y-2 border-b p-3" aria-label={copy.traceInsights}>
+          {trace.insights.map((insight, insightIndex) => {
+            const target = trace.steps.findIndex((item) => item.step === insight.step);
+            const stepNumber = insight.step + 1;
+            return (
+              <article
+                key={`${insight.kind}-${insight.step}-${insightIndex}`}
+                className="panel space-y-1 p-2"
+              >
+                <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+                  {insight.confidence === "confirmed" ? copy.detectedFromTrace : copy.possibleIssue}
+                </p>
+                <p className="text-xs font-semibold">{insight.message}</p>
+                <p className="text-xs text-muted-foreground">{insight.evidence}</p>
+                <button
+                  type="button"
+                  className="text-xs font-semibold text-primary underline underline-offset-2"
+                  onClick={() => setIndex(target >= 0 ? target : Math.max(0, insight.step))}
+                >
+                  {copy.jumpToStep(stepNumber)}
+                </button>
+              </article>
+            );
+          })}
         </div>
       )}
 

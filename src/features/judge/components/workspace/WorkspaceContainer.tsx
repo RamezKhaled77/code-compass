@@ -23,6 +23,9 @@ export function WorkspaceContainer({
   onReset,
   onRun,
   onVisualize,
+  customInput,
+  onRevealLine,
+  onEditorMount,
 }: {
   code: string;
   connected: boolean;
@@ -41,6 +44,9 @@ export function WorkspaceContainer({
   onReset: () => void;
   onRun: () => void;
   onVisualize: () => void;
+  customInput: string;
+  onRevealLine: (line: number) => void;
+  onEditorMount: import("@monaco-editor/react").OnMount;
 }) {
   return (
     <section className="min-w-0 space-y-4">
@@ -54,6 +60,7 @@ export function WorkspaceContainer({
         onReset={onReset}
         onRun={onRun}
         onVisualize={onVisualize}
+        onEditorMount={onEditorMount}
       />
       {trace && (
         <TraceSection
@@ -69,6 +76,9 @@ export function WorkspaceContainer({
         running={running}
         submission={submission}
         submissionEngine={submissionEngine}
+        code={code}
+        customInput={customInput}
+        onRevealLine={onRevealLine}
       />
     </section>
   );

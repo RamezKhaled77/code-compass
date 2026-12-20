@@ -10,11 +10,17 @@ export function VerdictSection({
   running,
   submission,
   submissionEngine,
+  code,
+  customInput,
+  onRevealLine,
 }: {
   connected: boolean;
   running: boolean;
   submission: SubmissionResponse | null;
   submissionEngine: EngineKind;
+  code: string;
+  customInput: string;
+  onRevealLine: (line: number) => void;
 }) {
   return (
     <div className="panel-raised space-y-3 p-3">
@@ -30,7 +36,15 @@ export function VerdictSection({
             : "Running test cases in the browser engine…"}
         </div>
       )}
-      {!running && submission && <VerdictPanelContainer data={submission} />}
+      {!running && submission && (
+        <VerdictPanelContainer
+          data={submission}
+          code={code}
+          customInput={customInput}
+          engine={submissionEngine}
+          onRevealLine={onRevealLine}
+        />
+      )}
       {!running && !submission && (
         <p className="text-xs text-muted-foreground">
           Hit <strong>Run</strong> to judge against every test case, or <strong>Visualize</strong>{" "}

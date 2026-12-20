@@ -1,7 +1,13 @@
 import { apiRequest } from "@/services/api";
 import { estimateCppComplexity } from "@/shared/lib/cpp-complexity";
 import { isCustomProblem } from "@/shared/lib/custom-problems";
-import type { Problem, SubmissionResponse, TestCase, TraceResponse } from "@/shared/types/cp";
+import type {
+  DiagnoseResponse,
+  Problem,
+  SubmissionResponse,
+  TestCase,
+  TraceResponse,
+} from "@/shared/types/cp";
 
 export const api = {
   health: () => apiRequest<{ ok: boolean }>("/api/health"),
@@ -17,6 +23,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ code, input, max_steps: maxSteps }),
       signal: AbortSignal.timeout(210_000),
+    }),
+  diagnose: (code: string, input = "") =>
+    apiRequest<DiagnoseResponse>("/api/diagnose", {
+      method: "POST",
+      body: JSON.stringify({ code, input }),
+      signal: AbortSignal.timeout(15_000),
     }),
 };
 

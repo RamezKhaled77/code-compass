@@ -11,6 +11,7 @@ export function CodeEditorPanel({
   onReset,
   onRun,
   onVisualize,
+  onEditorMount,
 }: {
   code: string;
   copied: boolean;
@@ -21,6 +22,7 @@ export function CodeEditorPanel({
   onReset: () => void;
   onRun: () => void;
   onVisualize: () => void;
+  onEditorMount: NonNullable<import("@monaco-editor/react").OnMount>;
 }) {
   return (
     <div className="panel-raised overflow-hidden">
@@ -37,7 +39,7 @@ export function CodeEditorPanel({
         />
       </div>
       <div className="h-[20rem] sm:h-[26rem]">
-        <CodeEditorContainer value={code} onChange={onCodeChange} />
+        <CodeEditorContainer value={code} onChange={onCodeChange} onEditorMount={onEditorMount} />
       </div>
     </div>
   );

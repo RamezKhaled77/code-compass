@@ -29,6 +29,7 @@ export function TraceSection({
         source={source}
         problemTitle={problemTitle}
         onClose={onClose}
+        engine={engine}
       />
     </div>
   );
