@@ -53,6 +53,14 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - name: Check restricted deploy scripts
+        working-directory: .
+        run: |
+          bash -n ops/code-compass-release
+          bash -n ops/code-compass-ssh-command
+          for command in '' 'shell' 'deploy 123' 'deploy 0123456789abcdef0123456789abcdef01234567; id'; do
+            if SSH_ORIGINAL_COMMAND="$command" bash ops/code-compass-ssh-command; then exit 1; fi
+          done
       - run: python -m pip install -r requirements.txt -r requirements-dev.txt
       - name: Build and verify sandbox image
         run: |
@@ -121,6 +129,10 @@ jobs:
           [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app/?$ ]]
           echo "url=$url" >> "$GITHUB_OUTPUT"
           vercel curl / --deployment "$url" --yes --token "$VERCEL_TOKEN" -- --fail --max-time 30 >/dev/null
+      - name: Recheck current dev revision before backend deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" = "$GITHUB_SHA"
       - name: Deploy tested SHA on VPS
         env:
           VPS_HOST: ${{ vars.VPS_HOST }}
