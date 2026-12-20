@@ -658,6 +658,15 @@ def test_cors_credentials_use_explicit_development_origins_by_default(client, mo
     import app.main as main_mod
 
     origin = "http://localhost:3000"
+    assert main_mod._cors_allowed_origins() == [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+    with monkeypatch.context() as patch:
+        patch.setenv("CPJUDGE_ALLOW_ORIGINS", "*")
+        with pytest.raises(RuntimeError, match="must list explicit origins"):
+            main_mod._cors_allowed_origins()
+
     response = client.get("/api/health", headers={"Origin": origin})
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == origin

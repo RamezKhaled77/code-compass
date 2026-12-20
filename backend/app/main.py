@@ -100,19 +100,27 @@ class BodyLimitMiddleware:
 
 
 app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
+
+
+def _cors_allowed_origins() -> list[str]:
+    configured = os.environ.get(
+        "CPJUDGE_ALLOW_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    )
+    origins = [origin.strip() for origin in configured.split(",") if origin.strip()]
+    if "*" in origins:
+        raise RuntimeError(
+            "CPJUDGE_ALLOW_ORIGINS must list explicit origins when credentialed CORS is enabled."
+        )
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
     # Credentialed browser requests cannot use a wildcard origin. Keep local
     # development convenient while requiring deployments to configure their
     # own explicit frontend origins.
-    allow_origins=[
-        origin.strip()
-        for origin in os.environ.get(
-            "CPJUDGE_ALLOW_ORIGINS",
-            "http://localhost:3000,http://127.0.0.1:3000",
-        ).split(",")
-        if origin.strip()
-    ],
+    allow_origins=_cors_allowed_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
     allow_credentials=True,
