@@ -104,6 +104,7 @@ def parse_sanitizer(stderr: str) -> dict | None:
     patterns = [
         ("vector-out-of-range", r"(?:vector.*(?:subscript|index|out of range)|__glibcxx_assert\(.*(?:size|__n)|Assertion '__n\s*<\s*this->size\(\)'|__n\s*\(which is\s*-?\d+\)).*", True),
         ("heap-buffer-overflow", r"ERROR: AddressSanitizer: heap-buffer-overflow", False),
+        ("heap-buffer-overflow", r"runtime error: (?:load|store) to address 0x6[0-9a-f]+.*?with insufficient space for an object of type", False),
         ("stack-buffer-overflow", r"ERROR: AddressSanitizer: stack-buffer-overflow", False),
         ("global-buffer-overflow", r"ERROR: AddressSanitizer: global-buffer-overflow", False),
         ("heap-use-after-free", r"ERROR: AddressSanitizer: heap-use-after-free", False),

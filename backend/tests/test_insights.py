@@ -73,6 +73,14 @@ def test_sanitizer_parser_uses_stderr_location_and_hides_environment_paths():
     assert "/usr/" not in finding["excerpt"]
 
 
+def test_heap_ubsan_insufficient_space_report_is_recognized():
+    raw = ("main.cpp:1:35: runtime error: store to address 0x602000000018 with "
+           "insufficient space for an object of type 'int'")
+    finding = parse_sanitizer(raw)
+    assert finding["kind"] == "heap-buffer-overflow"
+    assert finding["line"] == 1
+
+
 def test_unknown_sanitizer_text_does_not_get_invented_explanation():
     finding = parse_sanitizer("AddressSanitizer: unusual diagnostic category")
     assert finding["kind"] == "unknown"

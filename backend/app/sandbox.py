@@ -395,6 +395,7 @@ def compile_diagnostic_cpp(ws: Workspace) -> tuple[bool, str]:
     """Compile with opt-in diagnostic instrumentation; judge flags stay unchanged."""
     _ensure_local_allowed()
     flags = ["-std=c++17", "-g", "-O1", "-fno-omit-frame-pointer",
+             "-fno-pie", "-no-pie",
              "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
              "-D_GLIBCXX_ASSERTIONS"]
     try:
