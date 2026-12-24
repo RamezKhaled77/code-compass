@@ -53,7 +53,7 @@ export const AUTH_VALIDATION_MESSAGES = {
 } as const;
 
 export const AUTH_ROUTES = {
-  home: "/",
+  home: "/judge",
   login: "/login",
   register: "/register",
   forgotPassword: "/forgot-password",

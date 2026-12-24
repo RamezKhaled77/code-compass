@@ -26,7 +26,7 @@ export const APP_NAV_GROUPS: AppNavGroup[] = [
   {
     label: "Workspace",
     items: [
-      { href: "/", label: "Judge", icon: Code2 },
+      { href: "/judge", label: "Judge", icon: Code2 },
       { href: "/problems", label: "Problems", icon: FilePlus2 },
       { href: "/community", label: "Community", icon: MessagesSquare },
     ],
@@ -51,7 +51,7 @@ export const APP_NAV_GROUPS: AppNavGroup[] = [
 
 /** Judge is exact; Competition owns the level/quiz routes but not Leaderboard. */
 export function isNavItemActive(pathname: string, href: string): boolean {
-  if (href === "/") return pathname === "/";
+  if (href === "/judge") return pathname === "/judge";
   if (href === "/competition") {
     return (
       pathname === "/competition" ||

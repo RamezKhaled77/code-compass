@@ -26,7 +26,7 @@ export function MobileTopBar() {
       </Button>
       <Link
         href="/"
-        aria-label="Code Compass — Judge"
+        aria-label="Code Compass — Home"
         className="flex min-w-0 items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >
         <BrandMark />

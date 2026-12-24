@@ -11,7 +11,7 @@ export function ProblemEditorActions({ dirty, onSave }: { dirty: boolean; onSave
       </Button>
       {dirty && <span className="text-xs text-muted-foreground">Unsaved changes</span>}
       <Link
-        href="/"
+        href="/judge"
         className="ml-auto inline-flex min-h-11 items-center text-xs font-semibold underline underline-offset-4 lg:min-h-0"
       >
         Go solve it →

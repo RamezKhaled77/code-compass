@@ -65,7 +65,7 @@ export function AppSidebar() {
         <div className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
           <Link
             href="/"
-            aria-label="Code Compass — Judge"
+            aria-label="Code Compass — Home"
             className="flex min-w-0 items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <BrandMark size="md" textClassName="group-data-[collapsible=icon]:hidden" />
