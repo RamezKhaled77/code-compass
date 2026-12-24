@@ -10,13 +10,16 @@ import asyncio
 import logging
 import os
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import problems as store
-from .sandbox import SandboxError, Workspace, compile_cpp, run_binary, trace_binary
+from . import auth, auth_routes, community, competition, competition_routes, problems as store, sandbox
+from .concurrency import SEMAPHORE
+from .sandbox import (SandboxError, Workspace, compile_cpp, run_binary, trace_binary,
+                      compile_diagnostic_cpp, run_diagnostic_binary)
+from .insights import analyze_trace, diagnostic_finding
 
 logger = logging.getLogger("cpjudge")
 
@@ -35,7 +38,6 @@ MIN_TEST_MEMORY_MB, MAX_TEST_MEMORY_MB = 32, 2048
 # so a multi-hundred-MB body would otherwise be fully buffered before Pydantic
 # rejects it (and its 422 echoes the whole payload back to the client).
 MAX_REQUEST_BODY_BYTES = int(os.environ.get("CPJUDGE_MAX_BODY_BYTES", 1 * 1024 * 1024))
-CONCURRENCY = int(os.environ.get("CPJUDGE_CONCURRENCY", "2"))
 
 app = FastAPI(title="CP Judge & Visual Tracer")
 
@@ -98,14 +100,48 @@ class BodyLimitMiddleware:
 
 
 app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
+
+
+def _cors_allowed_origins() -> list[str]:
+    configured = os.environ.get(
+        "CPJUDGE_ALLOW_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    )
+    origins = [origin.strip() for origin in configured.split(",") if origin.strip()]
+    if "*" in origins:
+        raise RuntimeError(
+            "CPJUDGE_ALLOW_ORIGINS must list explicit origins when credentialed CORS is enabled."
+        )
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.environ.get("CPJUDGE_ALLOW_ORIGINS", "*").split(","),
+    # Credentialed browser requests cannot use a wildcard origin. Keep local
+    # development convenient while requiring deployments to configure their
+    # own explicit frontend origins.
+    allow_origins=_cors_allowed_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
+    allow_credentials=True,
 )
+app.include_router(auth_routes.router)
+app.include_router(competition_routes.router)
+app.include_router(community.router)
 
-_semaphore = asyncio.Semaphore(CONCURRENCY)
+
+@app.middleware("http")
+async def no_store_auth_responses(request: Request, call_next):
+    response = await call_next(request)
+    refresh_token = getattr(request.state, "session_refresh_token", None)
+    if refresh_token is not None:
+        auth_routes._set_session_cookie(response, refresh_token)
+    if request.url.path.startswith(("/api/auth/", "/api/admin/")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+_semaphore = SEMAPHORE
 
 
 @app.exception_handler(Exception)
@@ -125,6 +161,9 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 @app.on_event("startup")
 def _startup() -> None:
     store.init_db()
+    competition.init_db()
+    community.init_db()
+    auth.purge_expired_sessions()
     # Loud, unmistakable banner whenever local (non-Docker) execution is armed.
     from .sandbox import LOCAL_EXEC_ALLOW, MODE
     if MODE == "local":
@@ -156,6 +195,11 @@ class TraceIn(BaseModel):
     code: str = Field(max_length=MAX_CODE_BYTES)
     input: str = ""
     max_steps: int = MAX_TRACE_STEPS
+
+
+class DiagnoseIn(BaseModel):
+    code: str = Field(max_length=MAX_CODE_BYTES)
+    input: str = ""
 
 
 def normalize(text: str) -> str:
@@ -241,7 +285,7 @@ def api_problem(problem_id: str):
     return problem
 
 
-async def _judge(payload: SubmissionIn) -> dict:
+async def _judge(payload: SubmissionIn, user_id: int | None = None) -> dict:
     custom = payload.problem_id.startswith("custom-")
     if custom and payload.starter is not None and payload.tests is not None:
         # Enforce the inline test-case caps *before* compiling or running
@@ -271,7 +315,7 @@ async def _judge(payload: SubmissionIn) -> dict:
                 status = "TLE"
             elif run.exit_code != 0:
                 status = "RE"
-            elif normalize(run.stdout) == normalize(test["expected"]):
+            elif not run.output_truncated and normalize(run.stdout) == normalize(test["expected"]):
                 status = "AC"
             else:
                 status = "WA"
@@ -289,15 +333,15 @@ async def _judge(payload: SubmissionIn) -> dict:
                 "output_truncated": run.output_truncated,
             })
 
-        store.save_submission(payload.problem_id, payload.code, verdict, results)
+        store.save_submission(payload.problem_id, payload.code, verdict, results, user_id=user_id)
         return {"verdict": verdict, "compiler_output": compiler_output, "results": results}
 
 
 @app.post("/api/submissions")
-async def api_submissions(payload: SubmissionIn):
+async def api_submissions(payload: SubmissionIn, user: dict | None = Depends(auth.optional_user)):
     async with _semaphore:
         try:
-            return await _judge(payload)
+            return await _judge(payload, user_id=user["id"] if user else None)
         except SandboxError as exc:
             raise HTTPException(503, str(exc)) from exc
 
@@ -312,7 +356,8 @@ async def api_trace(payload: TraceIn):
                 raise HTTPException(503, str(exc)) from exc
             if not ok:
                 return {"verdict": "CE", "compiler_output": compiler_output,
-                        "steps": [], "truncated": False, "stdout": ""}
+                        "steps": [], "truncated": False, "stdout": "",
+                        "insights": []}
 
             steps = max(1, min(payload.max_steps, MAX_TRACE_STEPS))
             try:
@@ -321,6 +366,34 @@ async def api_trace(payload: TraceIn):
                 raise HTTPException(503, str(exc)) from exc
             trace.setdefault("steps", [])
             trace.setdefault("truncated", False)
+            trace.setdefault("stdout", "")
+            trace["insights"] = analyze_trace(trace["steps"], payload.code)
             trace["compiler_output"] = compiler_output
             trace["source"] = payload.code
             return trace
+
+
+@app.post("/api/diagnose")
+async def api_diagnose(payload: DiagnoseIn):
+    """Run one caller-supplied visible/custom input with diagnostic flags."""
+    if sandbox.MODE == "local":
+        raise HTTPException(503, "Debug diagnosis requires the Docker sandbox.")
+    async with _semaphore:
+        with Workspace(payload.code) as ws:
+            try:
+                compiled, compiler_output = await asyncio.to_thread(compile_diagnostic_cpp, ws)
+                if not compiled:
+                    return {"compiled": False, "compiler_output": compiler_output,
+                            "ran": False, "timed_out": False, "exit_code": None,
+                            "finding": None}
+                # Normal judge limit is 2 seconds; sanitizer overhead is allowed
+                # up to 3x, bounded at 10 seconds.
+                timeout = min(10, max(1, 3 * 2))
+                run = await asyncio.to_thread(run_diagnostic_binary, ws,
+                                              payload.input, timeout, 256)
+            except SandboxError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            return {"compiled": True, "compiler_output": compiler_output,
+                    "ran": True, "timed_out": run.timed_out,
+                    "exit_code": run.exit_code,
+                    "finding": diagnostic_finding(run.stderr, run.exit_code, run.timed_out)}

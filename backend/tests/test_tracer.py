@@ -15,6 +15,14 @@ int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 int main() { std::cout << fib(5); }
 """
 
+UNICODE_PROGRAM = """#include <iostream>
+int main() {
+    // em dash — and Arabic ش
+    std::cout << "unicode — ش";
+    return 0;
+}
+"""
+
 
 def test_fib_trace_stack_grows_and_shrinks(client):
     r = trace(client, FIB)
@@ -164,3 +172,37 @@ def test_array_index_access_is_highlighted(client):
     # honestly shows the raw heap), so assert on the initialized state.
     assert any(e["indexable"] is True for e in vector_entries)
     assert any(e["values"] == ["1", "2", "3", "4", "5"] for e in vector_entries)
+
+
+def test_compile_and_tracer_share_one_container(client, monkeypatch, tmp_path):
+    """Visualize pays for one container launch and reliably cleans it up."""
+    import app.sandbox as sandbox
+
+    monkeypatch.setattr(sandbox, "COMPILE_CACHE_DIR", str(tmp_path))
+    calls = []
+    real = sandbox._docker
+
+    def spy(args, timeout, stdin_data=None):
+        calls.append(list(args))
+        return real(args, timeout, stdin_data=stdin_data)
+
+    monkeypatch.setattr(sandbox, "_docker", spy)
+    r = trace(client, FIB + "// one-container-cache-key\n", max_steps=50)
+    assert r.status_code == 200
+    assert "error" not in r.json(), r.json()
+
+    exec_calls = [c for c in calls if c[0] == "exec"]
+    assert len([c for c in calls if c[0] == "run"]) == 1
+    assert len([c for c in exec_calls if "g++" in c]) == 1
+    assert len([c for c in exec_calls if "/opt/trace_runner.py" in c]) == 1
+    assert len({c[2] for c in exec_calls}) == 1
+    assert calls[-1][:2] == ["rm", "-f"]
+
+
+def test_unicode_source_and_program_output(client):
+    r = trace(client, UNICODE_PROGRAM)
+    assert r.status_code == 200
+    body = r.json()
+    assert "error" not in body, body
+    assert body["steps"]
+    assert body["stdout"] == "unicode — ش"

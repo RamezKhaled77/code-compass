@@ -72,29 +72,40 @@ at 256 KB. Containers are never reused. GDB tracing runs in the same jail.
 
 ## API
 
-| Method | Path | Body | Returns |
-| --- | --- | --- | --- |
-| GET | `/api/problems` | — | built-in problem list |
-| GET | `/api/problems/{id}` | — | problem + public test cases |
-| POST | `/api/submissions` | `{ code, problem_id }` | `{ verdict, compiler_output, results[] }` |
-| POST | `/api/trace` | `{ code, input, max_steps }` | `{ steps[], truncated, stdout }` |
+| Method | Path                 | Body                         | Returns                                   |
+| ------ | -------------------- | ---------------------------- | ----------------------------------------- |
+| GET    | `/api/problems`      | —                            | built-in problem list                     |
+| GET    | `/api/problems/{id}` | —                            | problem + public test cases               |
+| POST   | `/api/submissions`   | `{ code, problem_id }`       | `{ verdict, compiler_output, results[] }` |
+| POST   | `/api/trace`         | `{ code, input, max_steps }` | `{ steps[], truncated, stdout, insights[] }` |
+| POST   | `/api/diagnose`      | `{ code, input? }`           | `{ compiled, compiler_output, ran, timed_out, exit_code, finding }` |
 
 ## Error-handling policy (verified against the real server)
 
-A failing *verdict* (WA / CE / TLE / RE) is a valid request whose result is a
+A failing _verdict_ (WA / CE / TLE / RE) is a valid request whose result is a
 failing verdict: it is always HTTP **200** with the verdict in the body, never
-an HTTP-level error. Only a bad *request* or a broken *environment* produces a
+an HTTP-level error. Only a bad _request_ or a broken _environment_ produces a
 non-200 status:
 
-| Status | Case | Body shape |
-| --- | --- | --- |
-| 200 | Valid request, any verdict (AC / WA / CE / TLE / RE), and any trace result | verdict-specific |
-| 413 | Request body over `CPJUDGE_MAX_BODY_BYTES` (default 1 MB) — rejected before buffering | `{"detail": "..."}` |
-| 422 | Pydantic-level validation failure (missing field, malformed JSON, `code` over 100 000 chars) — FastAPI's idiomatic default | `{"detail": [...]}` |
-| 400 | Application-level validation (unknown/malformed custom test fields, over-limit custom tests) | `{"detail": "..."}` |
-| 404 | Unknown `problem_id` (built-in problems, and `GET /api/problems/{id}`) | `{"detail": "..."}` |
-| 503 | Sandbox genuinely unavailable (Docker binary/daemon missing) | `{"detail": "..."}` |
-| 500 | Anything unhandled — structured, no traceback to the client; full detail logged server-side | `{"detail": "..."}` |
+| Status | Case                                                                                                                       | Body shape          |
+| ------ | -------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| 200    | Valid request, any verdict (AC / WA / CE / TLE / RE), any trace result, or a completed diagnostic run                     | verdict-specific    |
+| 413    | Request body over `CPJUDGE_MAX_BODY_BYTES` (default 1 MB) — rejected before buffering                                      | `{"detail": "..."}` |
+| 422    | Pydantic-level validation failure (missing field, malformed JSON, `code` over 100 000 chars) — FastAPI's idiomatic default | `{"detail": [...]}` |
+| 400    | Application-level validation (unknown/malformed custom test fields, over-limit custom tests)                               | `{"detail": "..."}` |
+| 404    | Unknown `problem_id` (built-in problems, and `GET /api/problems/{id}`)                                                     | `{"detail": "..."}` |
+| 503    | Sandbox genuinely unavailable (Docker binary/daemon missing)                                                               | `{"detail": "..."}` |
+| 500    | Anything unhandled — structured, no traceback to the client; full detail logged server-side                                | `{"detail": "..."}` |
+
+`/api/diagnose` accepts only caller supplied source and input (visible test
+input or custom input); it does not accept test indices and never loads or
+returns hidden tests. It uses a separate ASan/UBSan compile configuration,
+the same sandbox gates and concurrency semaphore, and a six-second execution
+cap (three times the standard two-second limit). Trace responses add an
+`insights` array computed from the returned steps without rerunning the code.
+Diagnosis returns HTTP 503 with `{"detail":"Debug diagnosis requires the Docker sandbox."}`
+when `CPJUDGE_SANDBOX=local`; it does not relax the local-mode virtual-memory
+limit, which can prevent AddressSanitizer from starting.
 
 Custom-problem inline tests are additionally bounded before compile/run:
 at most `CPJUDGE_MAX_CUSTOM_TESTS` (10) tests, each field under
@@ -141,4 +152,3 @@ python3 -m pytest -m "not slow"    # skip the slow security probes (network isol
   it a loud warning banner is logged at startup. The corresponding test
   (`test_local_mode_refuses_without_explicit_opt_in`) was promoted from a
   strict xfail to a real green test when the gate landed.
-

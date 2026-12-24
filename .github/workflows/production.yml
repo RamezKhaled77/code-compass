@@ -1,0 +1,157 @@
+name: Production CI/CD
+
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+
+concurrency:
+  group: code-compass-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  frontend:
+    name: Frontend checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: '11.24.0'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: node --test tests/*.test.mjs
+      - run: pnpm build
+        env:
+          BACKEND_URL: https://api.the-originals.xyz
+
+  backend:
+    name: Backend and Docker sandbox checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      CPJUDGE_SANDBOX: docker
+      CPJUDGE_IMAGE: cpjudge-runner:ci
+      ALLOW_UNSANDBOXED_LOCAL_EXECUTION: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Check restricted deploy scripts
+        working-directory: .
+        run: |
+          bash -n ops/code-compass-release
+          bash -n ops/code-compass-ssh-command
+          for command in '' 'shell' 'deploy 123' 'deploy 0123456789abcdef0123456789abcdef01234567; id'; do
+            if SSH_ORIGINAL_COMMAND="$command" bash ops/code-compass-ssh-command; then exit 1; fi
+          done
+      - run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Build and verify sandbox image
+        run: |
+          docker info >/dev/null
+          docker build -t "$CPJUDGE_IMAGE" runner
+          docker image inspect "$CPJUDGE_IMAGE" >/dev/null
+      - name: Run all backend tests (including Docker and slow tests)
+        run: |
+          export CPJUDGE_DB="$RUNNER_TEMP/cpjudge-ci.db"
+          export CPJUDGE_COMPILE_CACHE_DIR="$RUNNER_TEMP/cpjudge-ci-cache"
+          python -m pytest -ra
+
+  production:
+    name: Deploy production
+    needs: [frontend, backend]
+    if: github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: production
+    env:
+      VERCEL_ORG_ID: team_YQwM1LlmCQ0N4hywBnX8jRXb
+      VERCEL_PROJECT_ID: prj_AOMB0EVKmdOMkuAFScmDhwYok8QX
+      VERCEL_CLI_VERSION: '62.0.0'
+      VPS_HOST: '46.105.38.83'
+      VPS_PORT: '22908'
+      VPS_USER: cpdeploy
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - name: Reject superseded commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Validate release credentials
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VPS_DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$VERCEL_TOKEN" || { echo 'Missing VERCEL_TOKEN'; exit 1; }
+          test -n "$VPS_DEPLOY_KEY" || { echo 'Missing VPS_DEPLOY_KEY'; exit 1; }
+      - name: Install pinned Vercel CLI
+        run: npm install --global "vercel@$VERCEL_CLI_VERSION"
+      - name: Stage frontend without switching public domain
+        id: stage
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          url=$(vercel deploy --prod --skip-domain --yes)
+          [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app/?$ ]]
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+          vercel curl / --deployment "$url" --yes -- --fail --max-time 30 >/dev/null
+          vercel curl /api/health --deployment "$url" --yes -- --fail --max-time 30 | jq -e '.ok == true'
+      - name: Recheck dev before backend release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Deploy tested backend commit
+        env:
+          VPS_DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          sshdir=$(mktemp -d)
+          trap 'rm -rf "$sshdir"' EXIT
+          printf '%s\n' "$VPS_DEPLOY_KEY" > "$sshdir/key"
+          printf '%s\n' '[46.105.38.83]:22908 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAz4/OdonRFiCArDUODfESRkmrymzgQ/SGR/9DDaxamN' > "$sshdir/known_hosts"
+          ssh -T -i "$sshdir/key" -p "$VPS_PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$sshdir/known_hosts" \
+            -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "deploy $GITHUB_SHA"
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 https://api.the-originals.xyz/api/health | jq -e '.ok == true'
+      - name: Promote tested frontend
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOYMENT_URL: ${{ steps.stage.outputs.url }}
+        run: vercel promote "$DEPLOYMENT_URL" --yes
+      - name: Verify public endpoints
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 https://the-originals.xyz/ >/dev/null
+          for url in https://the-originals.xyz/api/health https://api.the-originals.xyz/api/health; do
+            curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 "$url" | jq -e '.ok == true'
+          done

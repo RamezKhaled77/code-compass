@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Install root-owned, outside the Git checkout. Never run directly from a PR.
+# Conservative automated release: runtime, runner and database schema changes
+# must be handled by an administrator with a separate migration plan.
+set -Eeuo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export GIT_TERMINAL_PROMPT=0
+umask 077
+
+repo=/opt/code-compass
+service=code-compass.service
+backup_service=code-compass-backup.service
+backup_dir=/var/backups/code-compass
+
+fail() { printf 'Release refused: %s\n' "$*" >&2; exit 1; }
+[[ $# == 1 && $1 =~ ^[0-9a-f]{40}$ ]] || fail 'expected one full commit SHA'
+[[ $EUID == 0 ]] || fail 'must run as root through the restricted sudo command'
+target=$1
+
+# All deployments (including manual ones) must honor this same lock.
+exec 9>/run/lock/code-compass-release.lock
+flock -n 9 || fail 'another release is already running'
+
+# Refuse an unexpected or writable deployment checkout. The administrator must
+# also ensure the entire checkout and its parent directories are trusted.
+for path in /opt "$repo" "$repo/.git" "$repo/backend" "$repo/backend/app"; do
+    [[ -d "$path" && ! -L "$path" ]] || fail "unexpected path: $path"
+    [[ $(stat -c '%u' "$path") == 0 ]] || fail "not root-owned: $path"
+    mode=$(stat -c '%a' "$path")
+    (( (8#$mode & 0022) == 0 )) || fail "group/other writable: $path"
+done
+
+git_repo() { git -C "$repo" -c core.hooksPath=/dev/null "$@"; }
+[[ $(git_repo symbolic-ref --short HEAD) == dev ]] || fail 'expected checked-out dev branch'
+[[ -z $(git_repo status --porcelain --untracked-files=normal) ]] || fail 'checkout is dirty'
+origin=$(git_repo remote get-url origin)
+case "$origin" in
+  https://github.com/RamezKhaled77/code-compass.git|https://github.com/RamezKhaled77/code-compass|git@github.com:RamezKhaled77/code-compass.git) ;;
+  *) fail 'unexpected Git origin' ;;
+esac
+
+git_repo fetch --no-tags origin refs/heads/dev:refs/remotes/origin/dev
+[[ $(git_repo rev-parse refs/remotes/origin/dev) == "$target" ]] || fail 'requested SHA is not current origin/dev'
+old=$(git_repo rev-parse HEAD)
+git_repo merge-base --is-ancestor "$old" "$target" || fail 'release is not a fast-forward'
+
+# The installed environment/runner are not modified by unattended releases.
+# These schema entrypoints can alter the persistent DB during startup. Other
+# changes must still be reviewed for backward compatibility before merging.
+if ! git_repo diff --quiet "$old" "$target" -- \
+    backend/requirements.txt backend/requirements-dev.txt backend/runner \
+    backend/Dockerfile.api backend/docker-compose.yml \
+    backend/app/db.py backend/app/problems.py backend/app/competition.py backend/app/community.py; then
+    fail 'dependency, runner or DB entrypoint changed; administrator must release manually'
+fi
+
+health() {
+    local url
+    systemctl is-active --quiet "$service" || return 1
+    for url in http://127.0.0.1:8000/api/health https://api.the-originals.xyz/api/health; do
+        curl -fsS --retry 5 --retry-all-errors --max-time 10 "$url" |
+          python3 -c 'import json,sys; assert json.load(sys.stdin).get("ok") is True' || return 1
+    done
+}
+health || fail 'existing service/health check failed'
+if [[ $old == "$target" ]]; then printf 'Already deployed: %s\n' "$target"; exit 0; fi
+
+# Do not mutate a disk nearly out of space. The backup unit performs its own
+# online SQLite integrity check and atomically publishes the snapshot.
+free_kib=$(df -Pk "$repo" | awk 'NR==2 {print $4}')
+[[ $free_kib =~ ^[0-9]+$ ]] && (( free_kib >= 524288 )) || fail 'less than 512 MiB free disk space'
+started=$(date +%s)
+systemctl start "$backup_service"
+backup=$(readlink -f "$backup_dir/latest.db")
+[[ $backup == "$backup_dir/"*.db && -f $backup && -s $backup ]] || fail 'verified backup not found'
+[[ $(stat -c '%u' "$backup") == 0 && $(stat -c '%a' "$backup") == 600 ]] || fail 'unexpected backup owner/permissions'
+(( $(stat -c '%Y' "$backup") >= started )) || fail 'latest backup is not fresh'
+python3 - "$backup" <<'PY'
+import pathlib, sqlite3, sys
+with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True) as db:
+    if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+        raise SystemExit('Backup integrity check failed')
+PY
+
+backend_changed=false
+if ! git_repo diff --quiet "$old" "$target" -- backend; then backend_changed=true; fi
+mutating=false
+on_exit() {
+    status=$?
+    trap - EXIT
+    if (( status != 0 )) && [[ $mutating == true ]]; then
+        echo 'Release failed; restoring prior tracked code (database is NOT restored).' >&2
+        set +e
+        if [[ $backend_changed == true ]]; then systemctl stop "$service"; fi
+        if git_repo reset --hard "$old"; then
+            if [[ $backend_changed == true ]]; then systemctl start "$service"; fi
+            health || echo 'Rollback health check failed; operator intervention required.' >&2
+        else
+            echo 'Code rollback failed; operator intervention required.' >&2
+        fi
+    fi
+    exit "$status"
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+mutating=true
+if [[ $backend_changed == true ]]; then systemctl stop "$service"; fi
+git_repo merge --ff-only "$target"
+[[ $(git_repo rev-parse HEAD) == "$target" ]] || fail 'checkout did not reach intended SHA'
+if [[ $backend_changed == true ]]; then systemctl start "$service"; fi
+health || fail 'new release failed health checks'
+mutating=false
+printf 'Deployed %s (previous %s); backup %s\n' "$target" "$old" "$backup"
