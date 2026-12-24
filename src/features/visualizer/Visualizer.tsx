@@ -410,7 +410,9 @@ function Player({ algorithm }: { algorithm: Algorithm }) {
           </div>
           {practiceProblems[algorithm.id] && (
             <Button asChild size="sm" variant="outline" className="mt-3">
-              <Link href={`/?problem=${practiceProblems[algorithm.id]}`}>Practice in judge</Link>
+              <Link href={`/judge?problem=${practiceProblems[algorithm.id]}`}>
+                Practice in judge
+              </Link>
             </Button>
           )}
         </div>

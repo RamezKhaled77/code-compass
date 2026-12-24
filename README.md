@@ -72,6 +72,8 @@ pnpm install     # delete node_modules first if it was previously installed with
 pnpm dev         # http://localhost:3000
 ```
 
+The public landing page is at `/`; open the C++ judge workbench at `/judge`.
+
 Production:
 
 ```bash
@@ -189,9 +191,10 @@ code-compass/
 src/
 ├── app/                          Next.js App Router (thin shells only)
 │   ├── layout.tsx / globals.css  root layout + global styles/fonts
+│   ├── page.tsx                  / — public landing page
 │   ├── (app)/                    shared sidebar shell (AppShell + collapsible rail)
 │   │   ├── layout.tsx            reads the sidebar_state cookie, renders AppShell
-│   │   ├── page.tsx              / — renders JudgeContainer via features/judge
+│   │   ├── judge/page.tsx        /judge — renders JudgeContainer via features/judge
 │   │   ├── problems/page.tsx     /problems — renders ProblemsContainer via features/problems
 │   │   ├── visualizer|structures|graph-lab|comparison/page.tsx   learning labs
 │   │   └── competition/          /competition, /levels/[level], /quiz/[level], /leaderboard
@@ -242,7 +245,7 @@ src/
 
 ### Judge — end-to-end flow
 
-1. **Frontend** (`src/app/page.tsx` → `src/features/judge/components/JudgeContainer.tsx`) requests a problem and reads the user's code from the Monaco editor.
+1. **Frontend** (`src/app/(app)/judge/page.tsx` → `src/features/judge/components/JudgeContainer.tsx`) requests a problem and reads the user's code from the Monaco editor.
 2. **Engine selection** (`src/features/judge/api.ts::engine.submit`): if the backend path is healthy (same-origin `/api` proxy or `cpjudge.backend-url` localStorage override), go to step 3; otherwise the **browser interpreter** (`src/shared/lib/cpp-interpreter.ts::judgeCode`) runs the code in JS and returns a `SubmissionResponse` — code never leaves the tab.
 3. **POST /api/submissions** `{code, problem_id, starter?, tests?}`. Pydantic validates shape (422). For `custom-*` problems, `_validate_custom_tests` enforces count/size/range caps (400) **before** any compilation.
 4. `main.py::_judge` acquires the asyncio semaphore and creates a `Workspace` (temp dir with `main.cpp`).

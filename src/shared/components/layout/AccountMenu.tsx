@@ -97,7 +97,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
         </DropdownMenuLabel>
         <DropdownMenuSeparator className="bg-ink/15" />
         <DropdownMenuItem asChild className="min-h-9 cursor-pointer">
-          <Link href="/">
+          <Link href="/judge">
             <User aria-hidden="true" />
             {ACCOUNT_MENU_COPY.judge}
           </Link>
