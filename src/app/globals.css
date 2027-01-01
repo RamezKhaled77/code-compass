@@ -1,4 +1,4 @@
-@import "tailwindcss" source(none);
+@import "tailwindcss";
 @source "../../src";
 @import "tw-animate-css";
 
@@ -8,6 +8,10 @@
  * CP Judge design system — cream paper, hard black outlines, red accent.
  * All colors are oklch tokens. Never hardcode colors in components.
  */
+
+ html {
+  scroll-behavior: smooth;
+ }
 
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);

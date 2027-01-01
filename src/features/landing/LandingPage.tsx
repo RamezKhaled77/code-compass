@@ -73,7 +73,7 @@ function Brand() {
       <span className={styles["brandIcon"]}>
         <Compass size={25} strokeWidth={2.3} />
       </span>
-      <span>
+      <span className="duration-200">
         code<span className={styles["brandAccent"]}>compass</span>
         <small> COMPETITIVE PROGRAMMING</small>
       </span>
@@ -165,12 +165,12 @@ export function LandingPage() {
         <div className={styles["navWrap"]}>
           <Brand />
           <nav className={styles["nav"]} aria-label="Main navigation">
-            <a href="#features">Explore</a>
-            <a href="#how-it-works">How it works</a>
-            <Link href="/competition">Compete</Link>
+            <a href="#features" className="duration-200">Explore</a>
+            <a href="#how-it-works" className="duration-200">How it works</a>
+            <Link href="/competition" className="duration-200">Compete</Link>
           </nav>
           <div className={styles["navActions"]}>
-            <Link className={styles["signIn"]} href="/login">
+            <Link className={`${styles["signIn"]} duration-200`} href="/login">
               Sign in
             </Link>
             <Link className={styles["navCta"]} href="/judge">
@@ -363,7 +363,7 @@ export function LandingPage() {
             <Link className={styles["primaryButton"]} href="/competition">
               Enter competition <Swords size={19} />
             </Link>
-            <Link className={styles["textLink"]} href="/competition/leaderboard">
+            <Link className={`${styles["textLink"]} duration-200`} href="/competition/leaderboard">
               View leaderboard <ArrowUpRight size={16} />
             </Link>
             <small>An account and backend execution are required for competition.</small>
@@ -405,10 +405,10 @@ export function LandingPage() {
       <footer className={styles["footer"]}>
         <Brand />
         <nav aria-label="Footer navigation">
-          <Link href="/judge">Workbench</Link>
-          <Link href="/community">Community</Link>
-          <Link href="/competition">Competition</Link>
-          <a href="https://github.com/RamezKhaled77/code-compass">
+          <Link href="/judge" className="duration-200">Workbench</Link>
+          <Link href="/community" className="duration-200">Community</Link>
+          <Link href="/competition" className="duration-200">Competition</Link>
+          <a href="https://github.com/RamezKhaled77/code-compass" className="duration-200">
             GitHub <ArrowUpRight size={14} />
           </a>
         </nav>
